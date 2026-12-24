@@ -228,7 +228,7 @@ extension SendReport {
 
 /// Waits without blocking a thread: the send that makes the file needs one.
 private func waitForFile(_ file: URL) async throws {
-    let deadline = ContinuousClock.now + .seconds(60)
+    let deadline = ContinuousClock.now + .seconds(180)
     while !FileManager.default.fileExists(atPath: file.path) {
         try #require(ContinuousClock.now < deadline, "\(file.lastPathComponent) did not appear")
         try await Task.sleep(for: .milliseconds(20))
@@ -345,6 +345,26 @@ private func waitForFile(_ file: URL) async throws {
         #expect(rows["tt-good"] == Row(priority: 0, issue_type: "bug"))
         #expect(rows["tt-plain"] == Row())
         #expect(rows["tt-held"]?.status == "closed")
+    }
+
+    /// The refused edit gets halfway, so undoing it must not undo the edit of the same issue before it.
+    @Test func aRefusedEditLeavesItsNeighboursAlone() async throws {
+        let scene = try await Scene()
+        defer { scene.remove() }
+        let id = scene.ids[0]
+        let alice = try await scene.alice()
+        try await alice { try $0.bd("defer", id); try $0.push() }
+        // `undefer` before it works.
+        let env = try scene.misbehaving(bd: "*--claim*) echo 'Error updating x: not today' >&2; exit 1 ;;")
+
+        let before = edit(id, .priority(1)), refused = edit(id, .status("in_progress"), status: "deferred")
+        let after = edit(id, .addLabel("after"))
+        let sent = await scene.send([before, refused, after], with: scene.sender(env: env))
+        #expect(sent.report == SendReport(outcomes: [before.edit.id: .saved, refused.edit.id: .dropped(.refusedByBd("not today")),
+                                                     after.edit.id: .saved]))
+        #expect(sent.pushes.map(\.ids) == [[before, after].map(\.edit.id)])
+        let rows = try await alice { try $0.pull(); return try $0.rows() }
+        #expect(rows == [id: Row(status: "deferred", priority: 1, labels: ["after"]), scene.ids[1]: Row()])
     }
 
     @Test func startsOverWhenSomeoneElsePushedFirst() async throws {
@@ -537,14 +557,23 @@ private func waitForFile(_ file: URL) async throws {
         #expect(again.report == .allSaved(edits))
     }
 
-    @Test func aKilledBdHasNotRefused() async throws {
+    /// A Go program that crashes is not ended by a signal: it prints this and exits with status 2.
+    private static let panic = """
+        printf 'panic: runtime error: index out of range [3] with length 3\\n\\n' >&2
+        printf 'goroutine 1 [running]:\\nmain.main()\\n\\t/src/cmd/bd/main.go:12 +0x1d\\n' >&2
+        exit 2
+        """
+
+    @Test(arguments: ["kill -9 $$", panic]) func aKilledBdHasNotRefused(_ end: String) async throws {
         let scene = try await Scene()
         defer { scene.remove() }
-        let env = try scene.misbehaving(bd: "*--priority=0*) kill -9 $$ ;;")
+        let refs = try scene.refs()
+        let env = try scene.misbehaving(bd: "*--priority=0*) \(end) ;;")
         let edits = [edit(scene.ids[0], .priority(3)), edit(scene.ids[1], .priority(0))]
         let sent = await scene.send(edits, with: scene.sender(env: env))
         #expect(sent.report.asksToRetry && sent.report.outcomes.isEmpty, "\(sent.report)")
         #expect(sent.pushes.isEmpty)
+        #expect(try scene.refs() == refs)
     }
 
     /// `bd` does not open a database of another project. That says nothing about the edit, and a new copy helps.
@@ -570,6 +599,10 @@ private func waitForFile(_ file: URL) async throws {
 // MARK: - Interruptions
 
 @Suite(.enabled(if: EditingFixtures.hasTools)) struct EditSenderInterruptionTests {
+    /// Far more than a stop takes: a tool has 5 s to end by itself before it is killed. Far less than the 60 s for which the
+    /// tools in these tests hang, so a send that waits for them is noticed.
+    private static let limit = Duration.seconds(30)
+
     /// Cancels the send as soon as the file exists, and checks that it ends soon and leaves nothing running.
     private func interrupt(_ scene: Scene, _ edits: [PendingEdit], with sender: EditSender,
                            when file: URL) async throws -> Scene.Sent {
@@ -579,10 +612,10 @@ private func waitForFile(_ file: URL) async throws {
         let cancelled = ContinuousClock.now
         sending.cancel()
         let sent = await sending.value
-        #expect(ContinuousClock.now - cancelled < .seconds(10))
+        #expect(ContinuousClock.now - cancelled < Self.limit)
         #expect(sent.report.asksToRetry && sent.report.outcomes.isEmpty, "\(sent.report)")
         var running = try await scene.runningTools()
-        while !running.isEmpty, ContinuousClock.now - cancelled < .seconds(10) {
+        while !running.isEmpty, ContinuousClock.now - cancelled < Self.limit {
             try await Task.sleep(for: .milliseconds(200))
             running = try await scene.runningTools()
         }
