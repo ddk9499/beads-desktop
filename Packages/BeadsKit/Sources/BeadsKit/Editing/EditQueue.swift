@@ -112,6 +112,11 @@ public struct EditQueue: Sendable {
     }
 }
 
+/// The stored edits could not be read; they are not lost, but they will not be sent.
+public struct UnreadableEditsFile: Error, Sendable {
+    public let keptAs: URL
+}
+
 /// `projects/<id>/pending-edits.json`.
 public struct PendingEditsStore: Sendable {
     private static let version = 1
@@ -123,8 +128,9 @@ public struct PendingEditsStore: Sendable {
     let url: URL
     public init(projectDir: URL) { url = projectDir.appending(path: "pending-edits.json") }
 
-    /// A file this version can't read is set aside rather than overwritten by the next `save`.
-    public func load() -> [PendingEdit] {
+    /// A file this version can't read is set aside rather than overwritten by the next `save`, and reported
+    /// once by throwing `UnreadableEditsFile`, so that the user learns about the edits in it.
+    public func load() throws -> [PendingEdit] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         do {
             let data = try Data(contentsOf: url)
@@ -137,8 +143,8 @@ public struct PendingEditsStore: Sendable {
         }
         let aside = url.deletingLastPathComponent().appending(path: "pending-edits.unreadable.json")
         // rename(2) replaces an older file in one step.
-        rename(url.path, aside.path)
-        return []
+        // If even the rename fails, the file is still where it was: report that path.
+        throw UnreadableEditsFile(keptAs: rename(url.path, aside.path) == 0 ? aside : url)
     }
 
     public func save(_ edits: [PendingEdit]) throws {

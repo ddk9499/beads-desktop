@@ -219,7 +219,7 @@ private func failOnce(_ queue: inout EditQueue, now: Date = t0) {
         #expect(queue.waiting.map(\.attemptedCommit) == ["abc", nil])
 
         try store.save(queue.waiting)
-        let relaunched = EditQueue(waiting: store.load())
+        let relaunched = EditQueue(waiting: try store.load())
         #expect(relaunched.waiting == queue.waiting)
         #expect(relaunched.isDue(now: t0))
     }
@@ -361,7 +361,7 @@ extension EditQueueTests {
             var edits = actions.map { PendingEdit(edit: makeEdit("bd-1", $0, confirmed: reasons)) }
             edits[1].attemptedCommit = "abc"
             try store.save(edits)
-            #expect(store.load() == edits)
+            #expect(try store.load() == edits)
             let json = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
             #expect(json?["version"] as? Int == 1)
             #expect((json?["edits"] as? [Any])?.count == actions.count)
@@ -380,10 +380,17 @@ extension EditQueueTests {
             try store.save([PendingEdit(edit: makeEdit())])
             try store.save([])
             #expect(!exists(file))
+            #expect(try store.load().isEmpty)
         }
 
-        @Test func missingFileIsEmpty() {
-            #expect(store.load().isEmpty)
+        @Test func anEmptyListIsNoError() throws {
+            try Data(#"{"version":1,"edits":[]}"#.utf8).write(to: file)
+            #expect(try store.load().isEmpty)
+            #expect(!exists(aside))
+        }
+
+        @Test func missingFileIsEmpty() throws {
+            #expect(try store.load().isEmpty)
             #expect(!exists(aside))
         }
 
@@ -396,9 +403,19 @@ extension EditQueueTests {
         func setsUnreadableFilesAside(content: String) throws {
             try Data("older".utf8).write(to: aside)
             try Data(content.utf8).write(to: file)
-            #expect(store.load().isEmpty)
+            let error = #expect(throws: UnreadableEditsFile.self) { try store.load() }
+            #expect(error?.keptAs.path == aside.path)
             #expect(!exists(file))
             #expect(try String(contentsOf: aside, encoding: .utf8) == content)
+            #expect(try store.load().isEmpty)
+        }
+
+        @Test func setsAFileItMayNotReadAside() throws {
+            try store.save([PendingEdit(edit: makeEdit())])
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
+            #expect(throws: UnreadableEditsFile.self) { try store.load() }
+            #expect(!exists(file))
+            #expect(exists(aside))
         }
     }
 
