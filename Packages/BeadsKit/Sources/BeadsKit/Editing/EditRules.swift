@@ -84,6 +84,8 @@ public enum EditRules {
         switch action {
         case .type(let type) where systemTypes.contains(type):
             return .refused("\(type) is a system type")
+        case .status(let status) where toolStatuses.contains(status):
+            return .refused("\(status) is set by tools")
         case .addLabel(let label) where normalizedLabel(label) == nil,
              .removeLabel(let label) where normalizedLabel(label) == nil:
             return .refused("Not a valid label")

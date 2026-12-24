@@ -11,7 +11,7 @@ public enum EditMessages {
             "\(id): \(field.rawValue) is now \(now) (changed by someone else). \(notApplied)"
         case .notAllowed(let text): "\(id): \(text). \(notApplied)"
         case .needsConfirmation(let reasons):
-            "\(id) changed in the meantime: \(phrases(reasons).joined(separator: "; ")). \(notApplied)"
+            "\(id) changed in the meantime: \(phrases(reasons).map(\.text).joined(separator: "; ")). \(notApplied)"
         case .refusedByBd(let text): "\(id): beads refused the change: \(text)"
         case .notWritten: "\(id): beads did not apply the change."
         case .projectReadOnly(let why): "\(id): your change was not saved. \(readOnly(why))"
@@ -48,13 +48,16 @@ public enum EditMessages {
         // These never have reasons to ask.
         case .priority, .type, .addLabel, .removeLabel: "Change \(id)?"
         }
-        // Only the first letter: `capitalized` would rewrite ids.
-        let sentences = phrases(reasons).map { $0.prefix(1).uppercased() + $0.dropFirst() + "." }
+        // Names stay as written. Only the first letter otherwise: `capitalized` would rewrite ids.
+        let sentences = phrases(reasons).map { phrase in
+            let text = phrase.text
+            return (phrase.startsWithName ? text : text.prefix(1).uppercased() + text.dropFirst()) + "."
+        }
         return (title, sentences.joined(separator: " "))
     }
 
     /// One phrase per kind of reason: the holder, then blockers, then children.
-    private static func phrases(_ reasons: Set<ConfirmationReason>) -> [String] {
+    private static func phrases(_ reasons: Set<ConfirmationReason>) -> [(text: String, startsWithName: Bool)] {
         var holders: [String] = [], blockers: [String] = [], children: [String] = []
         for reason in reasons {
             switch reason {
@@ -64,11 +67,11 @@ public enum EditMessages {
             }
         }
 
-        var phrases = holders.sorted().map { "\($0) is working on it" }
-        if !blockers.isEmpty { phrases.append("blocked by \(list(blockers))") }
+        var phrases = holders.sorted().map { (text: "\($0) is working on it", startsWithName: true) }
+        if !blockers.isEmpty { phrases.append((text: "blocked by \(list(blockers))", startsWithName: false)) }
         if !children.isEmpty {
             let count = children.count == 1 ? "1 child is" : "\(children.count) children are"
-            phrases.append("\(count) still open: \(list(children))")
+            phrases.append((text: "\(count) still open: \(list(children))", startsWithName: false))
         }
         return phrases
     }

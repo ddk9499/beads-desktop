@@ -212,6 +212,8 @@ private enum Fixture {
                       (.assignee("me"), "hooked", "task", "Its assignee is set by tools"),
                       (.type("bug"), "open", "gate", "Its type is set by tools"),
                       (.type("event"), "open", "task", "event is a system type"),
+                      (.status("hooked"), "open", "task", "hooked is set by tools"),
+                      (.status("pinned"), "closed", "task", "pinned is set by tools"),
                       (.addLabel("a,b"), "open", "task", "Not a valid label"),
                       (.removeLabel(""), "open", "task", "Not a valid label")])
     func forbiddenEditsAreRefused(action: EditAction, status: String, type: String, text: String) {
@@ -348,6 +350,12 @@ private enum Fixture {
         #expect(Fixture.check(.status("in_progress"), issue) == .drop(.notAllowed("Taken by alice")))
     }
 
+    @Test(arguments: ["hooked", "pinned"])
+    func toolStatusIsNeverSet(status: String) {
+        #expect(Fixture.check(.status(status), Fixture.issue())
+            == .drop(.notAllowed("\(status) is set by tools")))
+    }
+
     @Test func sameStatusOnTheFreshBoardIsDone() {
         #expect(Fixture.check(.status("in_progress"), Fixture.issue("in_progress", assignee: "alice")) == .done)
     }
@@ -446,12 +454,12 @@ private enum Fixture {
     func confirmationTitles(action: EditAction, title: String) {
         let text = EditMessages.confirmation(action, on: Fixture.issue(), reasons: [.inProgressUnder("alice")])
         #expect(text.title == title)
-        #expect(text.message == "Alice is working on it.")
+        #expect(text.message == "alice is working on it.")
     }
 
     @Test func confirmationHasOneSentencePerKindOfReason() {
         let reasons: Set<ConfirmationReason> = [.openChild("bd-4"), .openBlocker("bd-3"), .inProgressUnder("alice")]
         #expect(EditMessages.confirmation(.status("closed"), on: Fixture.issue(), reasons: reasons).message
-            == "Alice is working on it. Blocked by bd-3. 1 child is still open: bd-4.")
+            == "alice is working on it. Blocked by bd-3. 1 child is still open: bd-4.")
     }
 }
