@@ -93,7 +93,8 @@ jobs:
             echo "- Debug app builds and embeds the new binary."
             echo
             echo "Before merging: skim the release notes for storage-format changes (the app checks the manifest"
-            echo "format \`5:__DOLT__\` in \`SnapshotStore.supportedManifest\`), then ship a new app release."
+            echo "format \`5:__DOLT__\` in \`SnapshotStore.supportedManifest\`). Users get it with the next app release;"
+            echo "release right away only for an urgent dolt fix."
           } > "$RUNNER_TEMP/body.md"
           # Assigned to the repository owner so it shows up in their "Assigned" list and notifications.
           gh pr create --base main --head "$branch" --title "Bump bundled dolt to $VERSION" --body-file "$RUNNER_TEMP/body.md" \
