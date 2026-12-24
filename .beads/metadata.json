@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "beads_desktop",
+  "project_id": "5cb2af42-553d-4588-a5aa-b05682ebdea7"
+}
