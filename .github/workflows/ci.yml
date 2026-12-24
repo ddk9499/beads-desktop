@@ -27,6 +27,9 @@ jobs:
       - name: Fetch pinned dolt
         run: ./scripts/fetch-dolt.sh
 
+      - name: Fetch pinned bd
+        run: ./scripts/fetch-bd.sh
+
       - name: Tests (unit + offline; network tests are skipped without BEADS_IT_* secrets)
         working-directory: Packages/BeadsKit
         env:

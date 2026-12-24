@@ -37,11 +37,19 @@ targets:
         basedOnDependencyAnalysis: false
     postBuildScripts:
       - name: Embed dolt
-        script: "\"${SRCROOT}/scripts/embed-dolt.sh\""
+        script: "\"${SRCROOT}/scripts/embed-tool.sh\" dolt"
         inputFiles:
           - $(SRCROOT)/Vendor/dolt/dolt
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dolt
+      - name: Embed bd
+        script: "\"${SRCROOT}/scripts/embed-tool.sh\" bd"
+        inputFiles:
+          - $(SRCROOT)/Vendor/bd/bd
+          - $(SRCROOT)/Vendor/bd/LICENSE
+        outputFiles:
+          - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/bd
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/bd-LICENSE.txt
 schemes:
   BeadsDesktop:
     # Every Xcode action uses Debug: running from Xcode always launches "BeadsDesktop Debug".

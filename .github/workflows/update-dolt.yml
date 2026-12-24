@@ -64,11 +64,14 @@ jobs:
           echo "OLD=$old" >> "$GITHUB_ENV"
           ./scripts/update-dolt.sh "$VERSION"
 
-      - name: Test (reads the committed fixture with the new dolt, sandbox, …)
+      - name: Fetch pinned bd
+        run: ./scripts/fetch-bd.sh
+
+      - name: Test (new dolt reads the fixture and writes one working copy in turns with bd, sandbox, …)
         working-directory: Packages/BeadsKit
         run: swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
 
-      - name: Debug build (embeds and signs dolt)
+      - name: Debug build (embeds and signs dolt and bd)
         run: |
           brew install xcodegen
           xcodegen generate --quiet
@@ -90,6 +93,7 @@ jobs:
             echo
             echo "- \`dolt-darwin-arm64.tar.gz\` sha256: \`$(sed -n 's/^DOLT_SHA256="\(.*\)".*/\1/p' scripts/fetch-dolt.sh)\`"
             echo "- Tests: $summary"
+            echo "- The tests include writing one working copy with the new \`dolt\` and the bundled \`bd\` in turns."
             echo "- Debug app builds and embeds the new binary."
             echo
             echo "Before merging: skim the release notes for storage-format changes (the app checks the manifest"

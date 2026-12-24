@@ -52,6 +52,7 @@ if [ -n "${BEADS_TEAM_ID:-}" ]; then
 fi
 
 "$ROOT/scripts/fetch-dolt.sh" >/dev/null
+"$ROOT/scripts/fetch-bd.sh" >/dev/null
 xcodegen generate --quiet
 xcodebuild "$@" build -quiet
 
