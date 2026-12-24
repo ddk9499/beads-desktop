@@ -12,7 +12,7 @@ remote URL over SSH — no local checkout of the project. Read-only for now (MVP
 Requires Xcode 26+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```sh
-./scripts/fetch-dolt.sh          # pinned dolt 2.7.5 → Vendor/dolt/dolt (checksum-verified, gitignored)
+./scripts/fetch-dolt.sh          # pinned dolt 2.8.4 → Vendor/dolt/dolt (checksum-verified, gitignored)
 xcodegen generate                # BeadsDesktop.xcodeproj (generated, gitignored)
 open BeadsDesktop.xcodeproj      # Run → "BeadsDesktop Debug" (the scheme uses Debug for every action)
 ```

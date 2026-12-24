@@ -1,10 +1,10 @@
 import Foundation
 
 /// Reads beads tables from a materialized snapshot. Talks SQL to beads' schema directly, so the
-/// schema version is checked and reported (beads has had 64 migrations so far).
+/// schema version is checked and reported (beads has had 74 migrations so far).
 public struct BeadsReader: Sendable {
-    /// Schema versions this reader was written and tested against.
-    public static let testedSchemaVersions = 60...66
+    /// Schema versions this reader was written and tested against: bd 1.3.x writes 66, bd 1.4.x writes 74.
+    public static let testedSchemaVersions = 60...74
 
     public enum SchemaSupport: Sendable, Equatable {
         case supported
