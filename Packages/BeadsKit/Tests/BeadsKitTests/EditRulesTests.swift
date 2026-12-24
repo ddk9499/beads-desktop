@@ -287,6 +287,11 @@ private enum Fixture {
     }
 
     @Test(arguments: Fixture.Hidden.allCases)
+    fileprivate func hiddenObstacleDoesNotMoveTheCard(hidden: Fixture.Hidden) {
+        #expect(Fixture.board(Fixture.issue(), hidden: hidden).columns["bd-12"] == .ready)
+    }
+
+    @Test(arguments: Fixture.Hidden.allCases)
     fileprivate func hiddenObstacleIsNeverForced(hidden: Fixture.Hidden) {
         func decide(_ status: String, _ issue: BeadsKit.Issue, blockers: [String: String] = [:]) -> EditDecision {
             EditRules.decide(.status(status), on: issue,
@@ -318,7 +323,8 @@ private enum Fixture {
     @Test(arguments: [(EditAction.addLabel("a\"b"), "--add-label=\"a\"\"b\""),
                       (.addLabel(" \"q\" "), "--add-label=\"\"\"q\"\"\""),
                       (.removeLabel("a\"b"), "--remove-label=\"a\"\"b\""),
-                      (.addLabel("-x y 🚀"), "--add-label=-x y 🚀")])
+                      (.addLabel("-x y 🚀"), "--add-label=-x y 🚀"),
+                      (.addLabel("-x y \"z\" 🚀"), "--add-label=\"-x y \"\"z\"\" 🚀\"")])
     func labelValuesAreCSV(action: EditAction, argument: String) {
         let labels = action == .removeLabel("a\"b") ? ["a\"b"] : []
         let board = Fixture.board(Fixture.issue(), labels: labels)

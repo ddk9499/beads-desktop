@@ -106,6 +106,8 @@ enum Offline {
             DROP TABLE dependencies;
             RENAME TABLE d TO dependencies
             """], in: db)
+        let columns = try Offline.run(env.doltExecutable.path, ["sql", "-q", "DESCRIBE dependencies"], in: db)
+        #expect(columns.contains("issue_id") && !columns.contains("depends_on_external"))
         let data = try await BeadsReader(dolt: DoltClient(env: env)).read(snapshot: db, commit: "old")
         #expect(data.externallyBlocked.isEmpty)
         #expect(data.dependencies.count == 1)
