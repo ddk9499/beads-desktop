@@ -77,7 +77,9 @@ private struct EditDialog: View {
                 Text(message)
             }
         case let .name(projectName, choices, suggestion):
-            Color.clear.sheet(isPresented: $isShown) {
+            // However the sheet closes, the question gets an answer: an open one would hold back all later ones. After
+            // a button this does nothing.
+            Color.clear.sheet(isPresented: $isShown, onDismiss: { answer(nil) }) {
                 NameDialog(projectName: projectName, choices: choices, name: suggestion, answer: answer)
             }
         }

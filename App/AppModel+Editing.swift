@@ -250,8 +250,12 @@ extension AppModel {
 
     func discardEdits(_ id: UUID) {
         changeEdits(id) { $0.discard() }
-        // A push that looked failed may have arrived: show what is really on the remote.
-        startSync(id)
+        // A push that looked failed may have arrived: show what is really on the remote. A sync that is already running
+        // may have looked before that, so it does not count.
+        Task {
+            await syncTasks[id]?.value
+            if edits[id] != nil { startSync(id) }
+        }
     }
 
     /// Removes a project; asks first if edits would be lost.
