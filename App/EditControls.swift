@@ -323,16 +323,12 @@ private struct EditPromptField: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(prompt.title(issue)).font(.headline)
             HStack {
-                TextField(prompt.placeholder, text: $text)
-                // Reads the text when it runs: for the Return key SwiftUI may keep the action of an earlier `body`, and
-                // a value captured there would be what was typed so far.
-                Button(prompt.verb) {
-                    guard let action = prompt.action(text) else { return }
-                    dismiss()
-                    editing.perform(action, issue)
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!isValid)
+                // Not a default button: in a popover SwiftUI ignores it as soon as the window has a split view and a
+                // search field, and Return would do nothing.
+                TextField(prompt.placeholder, text: $text).onSubmit(submit)
+                Button(prompt.verb, action: submit)
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!isValid)
             }
             Text(prompt.rule)
                 .font(.caption)
@@ -341,5 +337,13 @@ private struct EditPromptField: View {
         }
         .padding(12)
         .frame(width: 300)
+    }
+
+    /// Reads the text when it runs: SwiftUI may keep the action of an earlier `body`, and a value captured there would be
+    /// what was typed so far.
+    private func submit() {
+        guard let action = prompt.action(text) else { return }
+        dismiss()
+        editing.perform(action, issue)
     }
 }
