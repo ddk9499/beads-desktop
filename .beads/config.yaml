@@ -72,4 +72,4 @@
 # - github.token    → use GITHUB_TOKEN env var instead
 
 sync:
-    remote: "git+ssh://git@github-ddk9499/ddk9499/beads-desktop.git"
+    remote: "git+ssh://git@github.com/ddk9499/beads-desktop.git"
