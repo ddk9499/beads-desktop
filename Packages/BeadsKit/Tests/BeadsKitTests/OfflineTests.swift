@@ -79,6 +79,38 @@ enum Offline {
         #expect(!detail.comments.isEmpty)
     }
 
+    /// `bd` also checks dependencies on other projects, which name no issue the board could show.
+    @Test(arguments: [66, 74]) func reportsExternalBlockers(schema: Int) async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(schema: schema, in: root)
+        _ = try Offline.run(env.doltExecutable.path, ["sql", "-q", """
+            INSERT INTO dependencies (id, issue_id, type, created_by, depends_on_external) VALUES
+            (UUID(), 'spk-v6u', 'blocks', 't', 'external:other:capability'),
+            (UUID(), 'spk-ywt', 'related', 't', 'external:other:note')
+            """], in: db)
+        let data = try await BeadsReader(dolt: DoltClient(env: env)).read(snapshot: db, commit: "external")
+        #expect(data.externallyBlocked == ["spk-v6u"])
+        #expect(data.dependencies.count == 1)
+        #expect(data.skippedRows == 0)
+        #expect(BoardIndex(data).columns["spk-v6u"] == .inProgress)
+    }
+
+    @Test func readsSchemaWithoutExternalDependencies() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(in: root)
+        _ = try Offline.run(env.doltExecutable.path, ["sql", "-q", """
+            CREATE TABLE d (issue_id varchar(255), depends_on_issue_id varchar(255), type varchar(32));
+            INSERT INTO d SELECT issue_id, depends_on_issue_id, type FROM dependencies;
+            DROP TABLE dependencies;
+            RENAME TABLE d TO dependencies
+            """], in: db)
+        let data = try await BeadsReader(dolt: DoltClient(env: env)).read(snapshot: db, commit: "old")
+        #expect(data.externallyBlocked.isEmpty)
+        #expect(data.dependencies.count == 1)
+    }
+
     /// A repository that replaces `issues` with a VIEW would make dolt run its SQL: refuse instead.
     @Test func refusesViewsInPlaceOfTables() async throws {
         let (env, root) = try Offline.makeEnv()

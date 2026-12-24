@@ -88,6 +88,14 @@ public struct BoardIndex: Sendable {
         (dependents[id] ?? []).filter { $0.type == Dependency.parentChild }.compactMap { issuesByID[$0.issueID] }
     }
 
+    /// Whether `bd` would hold this issue back for something the board does not show: another project, or a child
+    /// the reader leaves out (template, ephemeral, unreadable row).
+    public func hasUnshownObstacle(_ issue: Issue) -> Bool {
+        data.externallyBlocked.contains(issue.id) || (dependents[issue.id] ?? []).contains {
+            $0.type == Dependency.parentChild && issuesByID[$0.issueID] == nil
+        }
+    }
+
     /// Closed / total children, `nil` when the issue has no children.
     public func progress(of id: String) -> (closed: Int, total: Int)? {
         let kids = children(of: id)

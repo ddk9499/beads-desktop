@@ -121,6 +121,12 @@ import Testing
         #expect(board.progress(of: "epic")! == (1, 1))
     }
 
+    @Test func externalBlockersAreKept() {
+        let data = BeadsData(commit: "abc", schemaVersion: 74, issues: [Self.issue("a")], dependencies: [], labels: [],
+                             customStatuses: [], externallyBlocked: ["a"])
+        #expect(EditOverlay.apply([Self.edit("a", .priority(0))], to: data).externallyBlocked == ["a"])
+    }
+
     // MARK: - foreignChanges
 
     static let blockedPair = [BoardTests.dep("next", "a", "blocks")]

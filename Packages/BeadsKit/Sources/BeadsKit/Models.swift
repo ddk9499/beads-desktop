@@ -116,9 +116,12 @@ public struct BeadsData: Sendable {
     public let tables: Set<String>
     /// Rows that failed to decode and were skipped.
     public let skippedRows: Int
+    /// Ids of issues that wait for another project (`external:`): `bd` checks it, the board cannot name it.
+    public let externallyBlocked: Set<String>
 
     public init(commit: String, schemaVersion: Int, issues: [Issue], dependencies: [Dependency], labels: [Label],
-                customStatuses: [CustomStatus], tables: Set<String> = [], skippedRows: Int = 0) {
+                customStatuses: [CustomStatus], tables: Set<String> = [], skippedRows: Int = 0,
+                externallyBlocked: Set<String> = []) {
         self.commit = commit
         self.schemaVersion = schemaVersion
         self.issues = issues
@@ -127,6 +130,7 @@ public struct BeadsData: Sendable {
         self.customStatuses = customStatuses
         self.tables = tables
         self.skippedRows = skippedRows
+        self.externallyBlocked = externallyBlocked
     }
 }
 

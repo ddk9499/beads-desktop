@@ -86,9 +86,12 @@ public enum EditRules {
             return .refused("\(type) is a system type")
         case .status(let status) where toolStatuses.contains(status):
             return .refused("\(status) is set by tools")
+        // `bd` trims the value it removes: a label with stray spaces would take another one with it.
         case .addLabel(let label) where normalizedLabel(label) == nil,
-             .removeLabel(let label) where normalizedLabel(label) == nil:
+             .removeLabel(let label) where normalizedLabel(label) != label:
             return .refused("Not a valid label")
+        case .assignee(let name?) where ActorName.normalized(name) != name:
+            return .refused("Not a valid name")
         default:
             break
         }
@@ -103,6 +106,12 @@ public enum EditRules {
         if isClosing(action, in: board) {
             if issue.pinned { return .refused("Pinned issues cannot be closed from the app") }
             if issue.issueType == "gate", !reasons.isEmpty { return .refused("Gates cannot be force-closed") }
+            // `--force` would also switch off checks the user could not confirm.
+            if board.hasUnshownObstacle(issue),
+               steps(for: action, on: issue, in: board, reasons: reasons)
+                   .contains(where: { $0.arguments.contains("--force") }) {
+                return .refused("It also waits for something this app cannot show, so it can only be closed with bd")
+            }
         }
         return .allowed(reasons)
     }
@@ -124,7 +133,7 @@ public enum EditRules {
         case .allowed(let reasons):
             let unconfirmed = reasons.subtracting(edit.confirmed)
             guard unconfirmed.isEmpty else { return .drop(.needsConfirmation(unconfirmed)) }
-            return .run(steps(for: edit.action, on: issue, in: board, forced: !reasons.isEmpty))
+            return .run(steps(for: edit.action, on: issue, in: board, reasons: reasons))
         }
     }
 
@@ -168,8 +177,9 @@ public enum EditRules {
         }
         if closing {
             reasons.formUnion(board.blockers(of: issue).map(ConfirmationReason.openBlocker))
+            // As `bd` counts them: a custom "done" status does not finish a child.
             reasons.formUnion(board.children(of: issue.id)
-                .filter { !isDone($0.status, in: board) }
+                .filter { $0.status != "closed" }
                 .map { .openChild($0.id) })
         }
         return reasons
@@ -178,8 +188,16 @@ public enum EditRules {
     /// The `bd` commands for an edit. `--force` switches off all of `bd`'s checks, so it goes only on the commands
     /// that refuse for a reason the user confirmed (`defer` and `claim` have nothing to force).
     private static func steps(for action: EditAction, on issue: Issue, in board: BoardIndex,
-                              forced: Bool) -> [BdStep] {
+                              reasons: Set<ConfirmationReason>) -> [BdStep] {
         let id = issue.id
+        let forced = !reasons.isEmpty
+        // `bd` does not refuse a custom "done" status for the holder alone.
+        let hasUnfinishedWork = reasons.contains {
+            switch $0 {
+            case .openBlocker, .openChild: true
+            case .inProgressUnder: false
+            }
+        }
         func step(_ arguments: String..., mayForce: Bool = false) -> BdStep {
             BdStep(arguments + (mayForce && forced ? ["--force"] : []))
         }
@@ -188,8 +206,9 @@ public enum EditRules {
         case .priority(let priority): return [step("update", id, "--priority=\(priority)")]
         case .type(let type): return [step("update", id, "--type=\(type)")]
         case .assignee(let name): return [step("update", id, "--assignee=\(name ?? "")", mayForce: true)]
-        case .addLabel(let label): return [step("update", id, "--add-label=\(normalizedLabel(label) ?? label)")]
-        case .removeLabel(let label): return [step("update", id, "--remove-label=\(label)")]
+        case .addLabel(let label):
+            return [step("update", id, "--add-label=\(csv(normalizedLabel(label) ?? label))")]
+        case .removeLabel(let label): return [step("update", id, "--remove-label=\(csv(label))")]
         case .status(let status):
             // `undefer` also drops the "defer until" date; `unclaim` also clears the assignee.
             let toOpen = switch issue.status {
@@ -204,8 +223,15 @@ public enum EditRules {
             case "in_progress": return (issue.status == "open" ? [] : [toOpen]) + [step("update", id, "--claim")]
             case "deferred": return [step("defer", id)]
             case "closed": return [step("close", id, mayForce: true)]
-            default: return [step("update", id, "--status=\(status)", mayForce: isDone(status, in: board))]
+            default:
+                let mayForce = isDone(status, in: board) && hasUnfinishedWork
+                return [step("update", id, "--status=\(status)", mayForce: mayForce)]
             }
         }
+    }
+
+    /// `bd` reads label values as CSV, where a quote has to be quoted.
+    private static func csv(_ value: String) -> String {
+        value.contains("\"") ? "\"\(value.replacing("\"", with: "\"\""))\"" : value
     }
 }

@@ -17,7 +17,8 @@ public enum EditOverlay {
         }
         return BeadsData(commit: data.commit, schemaVersion: data.schemaVersion, issues: issues,
                          dependencies: data.dependencies, labels: kept + added, customStatuses: data.customStatuses,
-                         tables: data.tables, skippedRows: data.skippedRows)
+                         tables: data.tables, skippedRows: data.skippedRows,
+                         externallyBlocked: data.externallyBlocked)
     }
 
     /// The editable values of the issues named by `edits`; issues that `data` does not have are left out.

@@ -19,17 +19,24 @@ private enum Fixture {
         return try! JSONDecoder().decode(Dependency.self, from: data)
     }
 
+    /// What `bd` checks and the board does not show.
+    enum Hidden: CaseIterable, Sendable {
+        case externalBlocker, child
+    }
+
     /// `blockers` and `children` map an id to that issue's status.
     static func board(_ issue: BeadsKit.Issue, blockers: [String: String] = [:], children: [String: String] = [:],
-                      labels: [String] = [], others: [BeadsKit.Issue] = [],
+                      labels: [String] = [], others: [BeadsKit.Issue] = [], hidden: Hidden? = nil,
                       custom: [CustomStatus] = Fixture.custom) -> BoardIndex {
         let issues = [issue] + others
             + blockers.map { Fixture.issue($0.value, id: $0.key) }
             + children.map { Fixture.issue($0.value, id: $0.key) }
         let dependencies = blockers.keys.map { dep(issue.id, $0, "blocks") }
             + children.keys.map { dep($0, issue.id, "parent-child") }
+            + (hidden == .child ? [dep("bd-template", issue.id, "parent-child")] : [])
         return BoardIndex(BeadsData(commit: "c", schemaVersion: 74, issues: issues, dependencies: dependencies,
-                                    labels: labels.map { Label(issueID: issue.id, label: $0) }, customStatuses: custom))
+                                    labels: labels.map { Label(issueID: issue.id, label: $0) }, customStatuses: custom,
+                                    externallyBlocked: hidden == .externalBlocker ? [issue.id] : []))
     }
 
     static func edit(_ action: EditAction, seen: BeadsKit.Issue, confirmed: Set<ConfirmationReason> = [],
@@ -112,6 +119,8 @@ private enum Fixture {
         ("shipped", false, ["deferred", "open", "in_progress", nil, nil]),
         ("hooked", false, [nil, nil, nil, nil, nil]),
         ("pinned", false, [nil, nil, nil, nil, nil]),
+        ("deferred", true, [nil, "open", "in_progress", nil, "closed"]),
+        ("closed", true, ["deferred", "open", "in_progress", nil, nil]),
     ] as [(String, Bool, [String?])])
     func dragTable(status: String, hasOpenBlocker: Bool, expected: [String?]) {
         let issue = Fixture.issue(status)
@@ -154,7 +163,7 @@ private enum Fixture {
          .run(["update bd-12 --status=blocked"]), .run(["update bd-12 --status=shipped"])],
         // in_progress, alice's
         [.ask(["unclaim bd-12 --force"]), .nothing, .ask(["defer bd-12"]), .ask(["close bd-12 --force"]),
-         .run(["update bd-12 --status=blocked"]), .ask(["update bd-12 --status=shipped --force"])],
+         .run(["update bd-12 --status=blocked"]), .ask(["update bd-12 --status=shipped"])],
         // blocked
         [.run(["update bd-12 --status=open"]), .run(["update bd-12 --status=open", "update bd-12 --claim"]),
          .run(["defer bd-12"]), .run(["close bd-12"]), .nothing, .run(["update bd-12 --status=shipped"])],
@@ -246,10 +255,75 @@ private enum Fixture {
         #expect(Fixture.decide(action, Fixture.issue(), blockers: ["bd-3": "open"])
             == .allowed([.openBlocker("bd-3")]))
         #expect(Fixture.decide(action, Fixture.issue(), children: children)
-            == .allowed([.openChild("bd-4"), .openChild("bd-8")]))
+            == .allowed([.openChild("bd-4"), .openChild("bd-6"), .openChild("bd-8")]))
         #expect(Fixture.decide(action, Fixture.issue("in_progress", assignee: "alice"), blockers: ["bd-3": "open"],
                                children: ["bd-4": "open"])
             == .allowed([.inProgressUnder("alice"), .openBlocker("bd-3"), .openChild("bd-4")]))
+    }
+
+    @Test func customDoneIsForcedForBlockersAndChildren() {
+        let action = EditAction.status("shipped")
+        #expect(Fixture.check(action, Fixture.issue(), blockers: ["bd-3": "open"], confirmed: [.openBlocker("bd-3")])
+            == Fixture.run("update bd-12 --status=shipped --force"))
+        #expect(Fixture.check(action, Fixture.issue(), children: ["bd-4": "shipped"],
+                              confirmed: [.openChild("bd-4")])
+            == Fixture.run("update bd-12 --status=shipped --force"))
+    }
+
+    static let unshown = "It also waits for something this app cannot show, so it can only be closed with bd"
+
+    /// Without `--force` `bd` runs its own checks, hidden obstacles included.
+    @Test(arguments: Fixture.Hidden.allCases)
+    fileprivate func hiddenObstacleLeavesPlainCommandsToBd(hidden: Fixture.Hidden) {
+        func check(_ status: String, _ issue: BeadsKit.Issue) -> EditCheck {
+            EditRules.check(Fixture.edit(.status(status), seen: issue, confirmed: [.inProgressUnder("alice")]),
+                            in: Fixture.board(issue, hidden: hidden))
+        }
+        let theirs = Fixture.issue("in_progress", assignee: "alice")
+        #expect(check("closed", Fixture.issue()) == Fixture.run("close bd-12"))
+        #expect(check("shipped", theirs) == Fixture.run("update bd-12 --status=shipped"))
+        #expect(check("deferred", theirs) == Fixture.run("defer bd-12"))
+        #expect(check("open", theirs) == Fixture.run("unclaim bd-12 --force"))
+    }
+
+    @Test(arguments: Fixture.Hidden.allCases)
+    fileprivate func hiddenObstacleIsNeverForced(hidden: Fixture.Hidden) {
+        func decide(_ status: String, _ issue: BeadsKit.Issue, blockers: [String: String] = [:]) -> EditDecision {
+            EditRules.decide(.status(status), on: issue,
+                             in: Fixture.board(issue, blockers: blockers, hidden: hidden), actor: "me")
+        }
+        let theirs = Fixture.issue("in_progress", assignee: "alice")
+        #expect(decide("closed", theirs) == .refused(Self.unshown))
+        #expect(decide("closed", Fixture.issue(), blockers: ["bd-3": "open"]) == .refused(Self.unshown))
+        #expect(decide("shipped", Fixture.issue(), blockers: ["bd-3": "open"]) == .refused(Self.unshown))
+
+        let edit = Fixture.edit(.status("closed"), seen: theirs, confirmed: [.inProgressUnder("alice")])
+        #expect(EditRules.check(edit, in: Fixture.board(theirs, hidden: hidden))
+            == .drop(.notAllowed(Self.unshown)))
+    }
+
+    @Test(arguments: ["", " bob", "bob\n", "a\nb", String(repeating: "x", count: 101)])
+    func unusableAssigneeIsRefused(name: String) {
+        #expect(Fixture.decide(.assignee(name), Fixture.issue()) == .refused("Not a valid name"))
+    }
+
+    /// `bd` trims the value, so it would remove the label without the spaces instead.
+    @Test(arguments: [" web", "web "])
+    func labelThatBdWouldTrimIsNotRemoved(label: String) {
+        #expect(Fixture.decide(.removeLabel(label), Fixture.issue(), labels: [label, "web"])
+            == .refused("Not a valid label"))
+    }
+
+    /// `bd` reads label values as CSV.
+    @Test(arguments: [(EditAction.addLabel("a\"b"), "--add-label=\"a\"\"b\""),
+                      (.addLabel(" \"q\" "), "--add-label=\"\"\"q\"\"\""),
+                      (.removeLabel("a\"b"), "--remove-label=\"a\"\"b\""),
+                      (.addLabel("-x y 🚀"), "--add-label=-x y 🚀")])
+    func labelValuesAreCSV(action: EditAction, argument: String) {
+        let labels = action == .removeLabel("a\"b") ? ["a\"b"] : []
+        let board = Fixture.board(Fixture.issue(), labels: labels)
+        #expect(EditRules.check(Fixture.edit(action, seen: Fixture.issue()), in: board)
+            == .run([BdStep(["update", "bd-12", argument])]))
     }
 
     @Test(arguments: [EditAction.status("open"), .status("deferred"), .status("blocked"), .priority(0)])
@@ -284,13 +358,6 @@ private enum Fixture {
         let board = Fixture.board(Fixture.issue(), labels: ["web"])
         #expect(EditRules.check(Fixture.edit(action, seen: Fixture.issue()), in: board)
             == .run([EditRulesDecisionTests.step(line)]))
-    }
-
-    /// Labels from other tools may carry spaces; only the exact text removes them.
-    @Test func removeLabelKeepsTheExactText() {
-        let board = Fixture.board(Fixture.issue(), labels: [" web"])
-        #expect(EditRules.check(Fixture.edit(.removeLabel(" web"), seen: Fixture.issue()), in: board)
-            == .run([BdStep(["update", "bd-12", "--remove-label= web"])]))
     }
 }
 
