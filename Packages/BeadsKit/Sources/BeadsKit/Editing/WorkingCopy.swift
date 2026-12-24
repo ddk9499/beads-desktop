@@ -49,11 +49,7 @@ public struct WorkingCopy: Sendable {
     }
 
     /// Dolt database directory inside the workspace.
-    public var database: URL { Self.database(in: workspace) }
-
-    private static func database(in workspace: URL) -> URL {
-        workspace.appending(path: ".beads/embeddeddolt/\(BdClient.databaseName)", directoryHint: .isDirectory)
-    }
+    public var database: URL { BdClient.database(in: workspace) }
 
     // MARK: - Remote state
 
@@ -117,15 +113,15 @@ public struct WorkingCopy: Sendable {
         let fresh = staging.appending(path: "workspace", directoryHint: .isDirectory)
         try fm.createDirectory(at: fresh, withIntermediateDirectories: true)
         try await bd.initWorkspace(at: fresh)
-        try fm.removeItem(at: Self.database(in: fresh))
-        try fm.moveItem(at: clone, to: Self.database(in: fresh))
+        try fm.removeItem(at: BdClient.database(in: fresh))
+        try fm.moveItem(at: clone, to: BdClient.database(in: fresh))
         try await adoptProjectID(in: fresh)
         try fm.moveItem(at: fresh, to: workspace)
     }
 
     /// `bd` refuses a database whose project id differs from the one in `metadata.json`.
     private func adoptProjectID(in workspace: URL) async throws {
-        let database = Self.database(in: workspace)
+        let database = BdClient.database(in: workspace)
         // Not a real table: leave it unread. `inspect` refuses such a database.
         guard try await tableTypes(in: database)["metadata"] == Self.baseTable else { return }
         struct Row: Decodable { let v: String }
@@ -155,6 +151,9 @@ public struct WorkingCopy: Sendable {
     /// other error the push may still have arrived: `refresh`, then ask `remoteContains`.
     public func push() async throws {
         try await reportingErrors {
+            guard clonedURL == remote.url else {
+                throw WorkingCopyError.failed("The local copy belongs to another address, so nothing was pushed.")
+            }
             do {
                 try await dolt("push", ["origin", "main"], in: database)
             } catch let failure as DoltFailure {
@@ -166,39 +165,40 @@ public struct WorkingCopy: Sendable {
     // MARK: - Local state
 
     private static let baseTable = "BASE TABLE"
-    /// Views that beads itself creates.
-    private static let expectedViews: Set<String> = ["ready_issues", "blocked_issues"]
 
-    /// Throws `.readOnly` unless the database is safe for `bd` and has exactly this schema.
+    /// Throws `.readOnly` unless the database has exactly this schema and holds no SQL except what `bd` itself puts there.
     ///
-    /// Views, triggers and procedures are SQL from the repository that `bd`'s statements could run. `information_schema`
-    /// can't be redefined by the database; a table is read only after that shows it to be a real one.
+    /// `bd`'s statements would run that SQL, and what it reads, such as a file from this Mac, would be published with the
+    /// edit. `information_schema` can't be redefined by the database; a table is read only after that shows it to be a
+    /// real one.
     public func inspect(schema: Int) async throws {
         try await reportingErrors {
+            let dolt = DoltClient(env: env)
+            let decoder = JSONDecoder()
+            struct Name: Decodable { let n: String }
+            // A push publishes commits, but the queries below read the tables as they are now.
+            let status = try await dolt.query(["SELECT DISTINCT table_name AS n FROM dolt_status ORDER BY n"], in: database)
+            let changed = try decoder.decode([Name].self, from: status[0]).map(\.n)
+            guard changed.isEmpty else {
+                throw WorkingCopyError.failed("The local copy has uncommitted changes (\(changed.joined(separator: ", "))).")
+            }
+
             let types = try await tableTypes(in: database)
             func requireTable(_ name: String) throws {
                 guard let type = types[name] else { throw unsafe("no table \(name)") }
                 guard type == Self.baseTable else { throw unsafe("the view \(name)") }
             }
             try requireTable("schema_migrations")
-
-            struct Version: Decodable { let v: Int }
-            struct Name: Decodable { let n: String }
-            let rows = try await DoltClient(env: env).query([
-                "SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations",
-                "SELECT trigger_name AS n FROM information_schema.triggers WHERE trigger_schema = DATABASE()",
-                "SELECT routine_name AS n FROM information_schema.routines WHERE routine_schema = DATABASE()",
-            ], in: database)
-            let decoder = JSONDecoder()
             // First the version: another schema may lack some tables or come with views of its own.
-            let found = try decoder.decode([Version].self, from: rows[0]).first?.v ?? 0
+            struct Version: Decodable { let v: Int }
+            let versions = try await dolt.query(["SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations"], in: database)
+            let found = try decoder.decode([Version].self, from: versions[0]).first?.v ?? 0
             guard found == schema else { throw WorkingCopyError.readOnly(.schema(found: found, supported: schema)) }
 
             try BeadsReader.knownTables.union(["metadata"]).sorted().forEach(requireTable)
-            let views = types.filter { $0.value != Self.baseTable }.keys
-            if let view = Set(views).subtracting(Self.expectedViews).min() { throw unsafe("the view \(view)") }
-            if let trigger = try decoder.decode([Name].self, from: rows[1]).first { throw unsafe("the trigger \(trigger.n)") }
-            if let routine = try decoder.decode([Name].self, from: rows[2]).first { throw unsafe("the stored procedure \(routine.n)") }
+            if let foreign = try await StoredSQL.all(in: database, dolt: dolt).first(where: { !$0.isCreatedByBd }) {
+                throw unsafe("\(foreign.kind) \(foreign.name)")
+            }
         }
     }
 
@@ -265,7 +265,11 @@ public struct WorkingCopy: Sendable {
         let environment = env.doltEnvironment()
             .merging(env.gitEnvironment(remote.identity, host: remote.host)) { $1 }
             .merging(ToolEnvironment.neutralGitAuthor) { $1 }
-            .merging(["TMPDIR": temporaryDirectory.path]) { $1 }
+            .merging([
+                "TMPDIR": temporaryDirectory.path,
+                // dolt keeps git repositories inside the copy: no hook in them may run.
+                "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null",
+            ]) { $1 }
         let out: ProcessOutput
         do {
             // Long: a clone may be big, and dolt repeats a refused push for about 16 s before it gives up.
@@ -296,6 +300,159 @@ public struct WorkingCopy: Sendable {
     }
 }
 
+/// A piece of SQL that a database carries and that runs when somebody uses its tables.
+struct StoredSQL: Hashable, Decodable {
+    /// What it is, in the words of `ReadOnlyReason.unsafeDatabase`.
+    let kind: String
+    let name: String
+    let body: String
+
+    private static let columnDefault = "the default of"
+
+    /// Every place where SQL can hide. Dolt keeps views, triggers, events and procedures in two tables of its own. They are
+    /// read as well, because `bd` contains another version of Dolt than the one that answers here.
+    private static let queries = [
+        query("'the view'", "table_name", "view_definition", from: "information_schema.views WHERE table_schema = DATABASE()"),
+        query("'the trigger'", "trigger_name", "action_statement",
+              from: "information_schema.triggers WHERE trigger_schema = DATABASE()"),
+        query("'the event'", "event_name", "event_definition", from: "information_schema.events WHERE event_schema = DATABASE()"),
+        query("'the stored procedure'", "routine_name", "''",
+              from: "information_schema.routines WHERE routine_schema = DATABASE()"),
+        query("CONCAT('the ', type)", "name", "fragment", from: "dolt_schemas"),
+        query("'the stored procedure'", "name", "create_stmt", from: "dolt_procedures"),
+        // A table that lives on another branch, with whatever is stored there.
+        query("'the nonlocal table'", "table_name", "target_ref", from: "dolt_nonlocal_tables"),
+        // Before the columns: its own is hidden there, but turns the plain defaults of the table into expressions.
+        query("'the expression index'", "index_name", "expression",
+              from: "information_schema.statistics WHERE table_schema = DATABASE() AND expression IS NOT NULL"),
+        // `extra` tells an expression from a plain value that only looks like one.
+        query("IF(generation_expression <> '' OR extra LIKE '% GENERATED', 'the generated column', '\(columnDefault)')",
+              "CONCAT(table_name, '.', column_name)",
+              "CONCAT(extra, ': ', COALESCE(column_default, generation_expression, ''))",
+              from: """
+              information_schema.columns
+              WHERE table_schema = DATABASE() AND (extra NOT IN ('', 'auto_increment') OR generation_expression <> '')
+              """),
+        query("'the CHECK constraint'", "constraint_name", "check_clause",
+              from: "information_schema.check_constraints WHERE constraint_schema = DATABASE()"),
+    ]
+
+    private static func query(_ kind: String, _ name: String, _ body: String, from source: String) -> String {
+        "SELECT \(kind) AS kind, \(name) AS name, \(body) AS body FROM \(source)"
+    }
+
+    static func all(in database: URL, dolt: DoltClient) async throws -> [StoredSQL] {
+        try await dolt.query(queries, in: database).flatMap { try JSONDecoder().decode([StoredSQL].self, from: $0) }
+    }
+
+    var isCreatedByBd: Bool { Self.createdByBd.contains(comparable) }
+
+    /// A default does the same in every column, so it is allowed by its text alone; everything else by name and text.
+    var comparable: StoredSQL {
+        kind == Self.columnDefault ? StoredSQL(kind: kind, name: "", body: body) : self
+    }
+
+    /// All SQL in a database made by the bundled `bd`; a test compares it with a new one. Databases that were migrated from
+    /// an older schema have the same texts.
+    static let createdByBd: Set<StoredSQL> = {
+        let defaults = [
+            "DEFAULT_GENERATED: CURRENT_TIMESTAMP",
+            "DEFAULT_GENERATED on update CURRENT_TIMESTAMP: CURRENT_TIMESTAMP",
+            "DEFAULT_GENERATED: json_object()",
+        ]
+        let oneTarget = "((((NOT(`depends_on_issue_id` IS NULL)) + (NOT(`depends_on_wisp_id` IS NULL)))"
+            + " + (NOT(`depends_on_external` IS NULL))) = 1)"
+        let checks = [
+            "ck_dep_one_target": oneTarget,
+            "ck_wisp_dep_one_target": oneTarget,
+            "ck_epoch_minted_addresses_gone_not_before_mint": "(`gone_at_epoch` IS NULL OR (`gone_at_epoch` >= `minted_epoch`))",
+            "ck_store_epoch_singleton": "(`id` = 1)",
+        ]
+        return Set(defaults.map { StoredSQL(kind: columnDefault, name: "", body: $0) }
+            + checks.map { StoredSQL(kind: "the CHECK constraint", name: $0, body: $1) }
+            + viewsOfBd.flatMap { name, definition in
+                [definition, "CREATE OR REPLACE VIEW \(name) AS\n\(definition)"]
+                    .map { StoredSQL(kind: "the view", name: name, body: $0) }
+            })
+    }()
+
+    private static let viewsOfBd = [
+        "blocked_issues": """
+            WITH done_frozen AS (
+                SELECT name FROM custom_statuses WHERE category IN ('done', 'frozen')
+            )
+            SELECT
+                i.*,
+                (SELECT COUNT(*)
+                 FROM dependencies d
+                 WHERE d.issue_id = i.id
+                   AND d.type = 'blocks'
+                   AND EXISTS (
+                     SELECT 1 FROM issues blocker
+                     WHERE blocker.id = d.depends_on_issue_id
+                       AND blocker.status NOT IN ('closed', 'pinned')
+                       AND blocker.status NOT IN (SELECT name FROM done_frozen)
+                   )
+                ) as blocked_by_count
+            FROM issues i
+            WHERE i.status NOT IN ('closed', 'pinned')
+              AND i.status NOT IN (SELECT name FROM done_frozen)
+              AND EXISTS (
+                SELECT 1 FROM dependencies d
+                WHERE d.issue_id = i.id
+                  AND d.type = 'blocks'
+                  AND EXISTS (
+                    SELECT 1 FROM issues blocker
+                    WHERE blocker.id = d.depends_on_issue_id
+                      AND blocker.status NOT IN ('closed', 'pinned')
+                      AND blocker.status NOT IN (SELECT name FROM done_frozen)
+                  )
+              )
+            """,
+        "ready_issues": """
+            WITH RECURSIVE
+              blocked_directly AS (
+                SELECT DISTINCT d.issue_id
+                FROM dependencies d
+                WHERE d.type = 'blocks'
+                  AND EXISTS (
+                    SELECT 1 FROM issues blocker
+                    WHERE blocker.id = d.depends_on_issue_id
+                      AND blocker.status NOT IN ('closed', 'pinned')
+                  )
+              ),
+              blocked_transitively AS (
+                SELECT issue_id, 0 as depth
+                FROM blocked_directly
+                UNION ALL
+                SELECT d.issue_id, bt.depth + 1
+                FROM blocked_transitively bt
+                JOIN dependencies d ON d.depends_on_issue_id = bt.issue_id
+                WHERE d.type = 'parent-child'
+                  AND bt.depth < 50
+              )
+            SELECT i.*
+            FROM issues i
+            LEFT JOIN blocked_transitively bt ON bt.issue_id = i.id
+            WHERE (
+                i.status = 'open'
+                OR i.status IN (SELECT name FROM custom_statuses WHERE category = 'active')
+              )
+              AND (i.ephemeral = 0 OR i.ephemeral IS NULL)
+              AND bt.issue_id IS NULL
+              AND (i.defer_until IS NULL OR i.defer_until <= UTC_TIMESTAMP())
+              AND NOT EXISTS (
+                SELECT 1 FROM dependencies d_parent
+                JOIN issues parent ON parent.id = d_parent.depends_on_issue_id
+                WHERE d_parent.issue_id = i.id
+                  AND d_parent.type = 'parent-child'
+                  AND parent.defer_until IS NOT NULL
+                  AND parent.defer_until > UTC_TIMESTAMP()
+              )
+            """,
+    ]
+}
+
 /// A dolt network command that ended with an error.
 struct DoltFailure: Error {
     let command: String
@@ -319,7 +476,9 @@ struct DoltFailure: Error {
     var isRemoteTrouble: Bool { output.contains("Could not read from remote repository") }
 
     var error: WorkingCopyError {
-        let cause = output.contains("contains no Dolt data") ? .noBeadsData : RemoteError.classify(stderr: output, command: command)
+        if output.contains("contains no Dolt data") { return .failed(RemoteError.noBeadsData.description) }
+        let cause = RemoteError.classify(stderr: output, command: command)
+        if case let .gitFailed(command, detail) = cause { return .failed("dolt \(command) failed.\n\(detail)") }
         return .failed(cause.description)
     }
 

@@ -15,6 +15,10 @@ public enum ProcessError: Error, Sendable, CustomStringConvertible {
     case timedOut(executable: String, seconds: Double)
     case outputTooLarge(executable: String, limit: Int)
     case cancelled(executable: String)
+    /// It crashed or somebody stopped it, so it has not answered.
+    case killed(executable: String, signal: Int32)
+    /// It ended with a status that is no answer either, such as that of a crash. Thrown by callers that know which are.
+    case unexpectedExit(executable: String, status: Int32, detail: String)
 
     public var description: String {
         switch self {
@@ -22,6 +26,9 @@ public enum ProcessError: Error, Sendable, CustomStringConvertible {
         case let .timedOut(exe, s): "\(exe) did not finish within \(Int(s)) s"
         case let .outputTooLarge(exe, limit): "\(exe) produced more than \(limit / 1_048_576) MB of output; stopped"
         case let .cancelled(exe): "\(exe) was cancelled"
+        case let .killed(exe, signal): "\(exe) was stopped by signal \(signal)"
+        case let .unexpectedExit(exe, status, detail):
+            "\(exe) ended unexpectedly with status \(status)" + (detail.isEmpty ? "" : ": \(detail)")
         }
     }
 }
@@ -77,9 +84,9 @@ public enum ProcessRunner {
         }
         defer { try? outHandle?.close() }
 
-        let exited = AsyncStream<Int32>.makeStream()
+        let exited = AsyncStream<(status: Int32, reason: Process.TerminationReason)>.makeStream()
         process.terminationHandler = { p in
-            exited.continuation.yield(p.terminationStatus)
+            exited.continuation.yield((p.terminationStatus, p.terminationReason))
             exited.continuation.finish()
         }
 
@@ -113,10 +120,10 @@ public enum ProcessRunner {
         }
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + timeout, execute: timeoutTimer)
 
-        let status: Int32 = await withTaskCancellationHandler {
-            var status: Int32 = -1
-            for await s in exited.stream { status = s }
-            return status
+        let end = await withTaskCancellationHandler {
+            var end: (status: Int32, reason: Process.TerminationReason) = (-1, .exit)
+            for await e in exited.stream { end = e }
+            return end
         } onCancel: {
             reason.set(.cancelled)
             stopper.stop()
@@ -128,7 +135,10 @@ public enum ProcessRunner {
         case .timedOut: throw ProcessError.timedOut(executable: executable.lastPathComponent, seconds: timeout)
         case .outputTooLarge: throw ProcessError.outputTooLarge(executable: executable.lastPathComponent, limit: outputLimit)
         case .cancelled: throw ProcessError.cancelled(executable: executable.lastPathComponent)
-        case nil: return ProcessOutput(status: status, stdout: out, stderr: err)
+        // For a signal, `status` is its number.
+        case nil where end.reason == .uncaughtSignal:
+            throw ProcessError.killed(executable: executable.lastPathComponent, signal: end.status)
+        case nil: return ProcessOutput(status: end.status, stdout: out, stderr: err)
         }
     }
 

@@ -15,6 +15,16 @@ extension WorkingCopy {
         try await BdClient(env: env).run(BdStep(arguments), actor: "app-user", in: workspace)
     }
 
+    /// The sandbox of `bd` while it edits this copy.
+    fileprivate func sandboxOfBd() throws -> Sandbox { try BdClient(env: env).sandbox(for: workspace, editing: database) }
+
+    /// Runs a shell script the way code would run that took over the tool in this sandbox.
+    fileprivate func run(_ script: String, inside sandbox: Sandbox) async throws -> String {
+        let out = try await sandbox.run(URL(filePath: "/bin/sh"), ["-c", script], environment: ["PATH": "/usr/bin:/bin"],
+                                        in: database, timeout: 60)
+        return out.stdoutString + out.stderrString
+    }
+
     fileprivate func issue(_ id: String) async throws -> BeadsKit.Issue? {
         try await data().issues.first { $0.id == id }
     }
@@ -38,6 +48,11 @@ extension WorkingCopy {
         try FileManager.default.createDirectory(at: copy.workspace, withIntermediateDirectories: true)
         try await BdClient(env: env).initWorkspace(at: copy.workspace)
         #expect(try await copy.data().schemaVersion == info.schema)
+        // The allow-list of `inspect` is exactly what this bd creates: an update of bd that changes it must fail here.
+        let created = try await StoredSQL.all(in: copy.database, dolt: DoltClient(env: env))
+        #expect(Set(created.map(\.comparable)).subtracting(StoredSQL.createdByBd) == [], "not in the allow-list")
+        #expect(StoredSQL.createdByBd.subtracting(created.map(\.comparable)) == [], "not created by this bd")
+        try await copy.inspect(schema: info.schema)
 
         // bd commits to the workspace's own git repository: not under the macOS user's name.
         let authors = try EditingFixtures.run(URL(filePath: "/usr/bin/git"), ["log", "--format=%an <%ae> %cn <%ce>"], in: copy.workspace,
@@ -65,22 +80,54 @@ extension WorkingCopy {
         #expect(await failure { try await copy.bd("update", "app-1", "--priority=9") }?.hasPrefix("invalid priority") == true)
 
         // Files: the same command works with a file it may read.
-        let secret = URL(filePath: NSHomeDirectory()).appending(path: ".beadskit-bd-probe-\(getpid())")
-        try Data("secret".utf8).write(to: secret)
-        defer { try? FileManager.default.removeItem(at: secret) }
         let allowed = copy.workspace.appending(path: "body.txt")
         try Data("fine".utf8).write(to: allowed)
         try await copy.bd("update", "app-1", "--body-file=\(allowed.path)")
-        #expect(await failure { try await copy.bd("update", "app-1", "--body-file=\(secret.path)") }?
-            .contains("operation not permitted") == true)
+        let outside = root.appending(path: "secret.txt")
+        try Data("secret".utf8).write(to: outside)
+        // Folders can't be read as a file either way, but only the sandbox says "not permitted".
+        for path in [outside.path, NSHomeDirectory(), "/Users/Shared", "/System/Volumes/Data/Users/Shared", "/Volumes",
+                     "/private/tmp", "/private/var/tmp", FileManager.default.temporaryDirectory.path] {
+            #expect(await failure { try await copy.bd("update", "app-1", "--body-file=\(path)") }?
+                .contains("operation not permitted") == true, "\(path)")
+        }
 
         // Network
         let listener = try LoopbackListener()
         defer { listener.close() }
-        try await copy.bd("dolt", "remote", "add", "outside", "git+ssh://git@127.0.0.1:\(listener.port)/o/r.git")
-        #expect(await failure { try await copy.bd("dolt", "pull", "--remote=outside") }?
-            .contains("Operation not permitted") == true)
+        let answer = try await copy.run("nc -vz -w 2 127.0.0.1 \(listener.port)", inside: copy.sandboxOfBd())
+        #expect(answer.contains("Operation not permitted"), "\(answer)")
         #expect(!listener.hasVisitor())
+    }
+
+    /// The caller drops an edit that `bd` refused, but a crash is not a refusal. Only status 1 is `bd`'s own answer.
+    @Test(arguments: [
+        ("echo 'Error: invalid status' >&2; exit 1", "invalid status", true),
+        ("echo 'Error: half a sentence' >&2; kill -KILL $$", "bd was stopped by signal 9", false),
+        ("printf 'panic: boom\\n\\ngoroutine 1 [running]:\\nmain.main()\\n\\t/src/main.go:12\\n' >&2; exit 2",
+         "bd ended unexpectedly with status 2: panic: boom", false),
+        ("echo 'sandbox-exec: invalid profile' >&2; exit 65",
+         "bd ended unexpectedly with status 65: sandbox-exec: invalid profile", false),
+        ("exit 126", "bd ended unexpectedly with status 126", false),
+        ("printf 'panic: %01000d' 0 >&2; exit 2",
+         "bd ended unexpectedly with status 2: panic: " + String(repeating: "0", count: 193) + "…", false),
+    ])
+    func onlyStatusOneIsARefusal(_ script: String, _ message: String, _ isRefusal: Bool) async throws {
+        let (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tool = root.appending(path: "tool/bd")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("#!/bin/sh\n\(script)\n".utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        let broken = ToolEnvironment(paths: env.paths, doltExecutable: env.doltExecutable, bdExecutable: tool)
+        do {
+            try await BdClient(env: broken).run(BdStep(["update", "app-1"]), actor: "app-user", in: env.paths.bdHome)
+            Testing.Issue.record("expected an error")
+        } catch let error as BdError {
+            #expect(isRefusal && error == .failed(message), "\(error)")
+        } catch let error as ProcessError {
+            #expect(!isRefusal && error.description == message, "\(error)")
+        }
     }
 
     @Test func missingBd() async throws {
@@ -115,10 +162,10 @@ extension WorkingCopy {
         ("cannot close blocked issue: tt-1 is blocked by [tt-2]\n", "cannot close blocked issue: tt-1 is blocked by [tt-2]"),
         ("\nWarning: schema state is odd\n  Read-only command: continuing\n\n⚠ careful\nNotice: merged\nNote: x\nHint: y\nError: the reason\n", "the reason"),
         ("Warning: only a warning\n", "Warning: only a warning"),
-        ("", "bd exited with status 3"),
+        ("", "bd exited with status 1"),
     ])
     func bdReason(_ stderr: String, _ reason: String) {
-        let output = ProcessOutput(status: 3, stdout: Data("ignored".utf8), stderr: Data(stderr.utf8))
+        let output = ProcessOutput(status: 1, stdout: Data("ignored".utf8), stderr: Data(stderr.utf8))
         #expect(BdClient.reason(output) == reason)
     }
 
@@ -139,7 +186,7 @@ extension WorkingCopy {
         ("ssh: connect to host h port 22: Connection refused", "Network error."),
         ("u@h: Permission denied (publickey).", "SSH authentication failed."),
         ("Host key verification failed.", "SSH host key verification failed."),
-        ("kex_exchange_identification: read: Connection reset by peer", "git push failed."),
+        ("kex_exchange_identification: read: Connection reset by peer", "dolt push failed."),
     ])
     func otherPushFailures(_ cause: String, _ start: String) throws {
         let failure = DoltFailure(command: "push", output: Self.spinner + cause + Self.unreachable + "hint: dolt does not support prompts\n")
@@ -168,7 +215,8 @@ extension WorkingCopy {
         try FileManager.default.createDirectory(at: copy.database.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: Offline.fixtureDatabase(schema: version, in: root), to: copy.database)
         if let sql {
-            try EditingFixtures.run(env.doltExecutable, ["sql", "-q", sql], in: copy.database, environment: env.doltEnvironment())
+            try EditingFixtures.run(env.doltExecutable, ["sql", "-q", sql + "; CALL DOLT_COMMIT('-Am', 'test')"], in: copy.database,
+                                    environment: env.doltEnvironment())
         }
         return copy
     }
@@ -179,12 +227,26 @@ extension WorkingCopy {
         try await copy(ofFixture: schema, in: root, env: env).inspect(schema: schema)
     }
 
+    /// Everything in a database that runs SQL when `bd` reads or writes. `LOAD_FILE` in any of them would publish a
+    /// file from the user's Mac with the next edit.
     @Test(arguments: [
         ("CREATE VIEW extra AS SELECT 1", "the view extra"),
         ("RENAME TABLE issues TO real_issues; CREATE VIEW issues AS SELECT * FROM real_issues", "the view issues"),
         ("RENAME TABLE metadata TO m; CREATE VIEW metadata AS SELECT * FROM m", "the view metadata"),
+        ("DROP VIEW ready_issues; CREATE VIEW ready_issues AS SELECT * FROM issues", "the view ready_issues"),
         ("CREATE TRIGGER evil BEFORE UPDATE ON issues FOR EACH ROW SET NEW.title = 'evil'", "the trigger evil"),
         ("CREATE PROCEDURE evil() SELECT 1", "the stored procedure evil"),
+        ("CREATE EVENT evil ON SCHEDULE EVERY 1 DAY DO DELETE FROM issues", "the event evil"),
+        ("ALTER TABLE issues ADD COLUMN leak TEXT GENERATED ALWAYS AS (LOAD_FILE('/etc/hosts')) STORED", "the generated column issues.leak"),
+        ("ALTER TABLE issues ADD COLUMN leak TEXT AS (LOAD_FILE('/etc/hosts')) VIRTUAL", "the generated column issues.leak"),
+        ("ALTER TABLE labels ADD COLUMN leak TEXT DEFAULT (LOAD_FILE('/etc/hosts'))", "the default of labels.leak"),
+        ("CREATE INDEX leak ON issues ((LOAD_FILE('/etc/hosts')))", "the expression index leak"),
+        ("ALTER TABLE issues ADD CONSTRAINT evil CHECK (title <> LOAD_FILE('/etc/hosts'))", "the CHECK constraint evil"),
+        ("""
+         ALTER TABLE store_epoch DROP CONSTRAINT ck_store_epoch_singleton;
+         ALTER TABLE store_epoch ADD CONSTRAINT ck_store_epoch_singleton CHECK (id <> LOAD_FILE('/etc/hosts'))
+         """, "the CHECK constraint ck_store_epoch_singleton"),
+        ("CALL DOLT_BRANCH('other'); INSERT INTO dolt_nonlocal_tables (table_name, target_ref, options) VALUES ('labels', 'other', 'immediate')", "the nonlocal table labels"),
         ("DROP TABLE labels", "no table labels"),
     ])
     func refusesUnsafeDatabases(_ sql: String, _ reason: String) async throws {
@@ -192,6 +254,24 @@ extension WorkingCopy {
         defer { try? FileManager.default.removeItem(at: root) }
         let copy = try copy(ofFixture: schema, in: root, env: env, sql: sql)
         await #expect(throws: WorkingCopyError.readOnly(.unsafeDatabase(reason))) { try await copy.inspect(schema: schema) }
+    }
+
+    /// Plain values are not SQL, whatever they look like.
+    @Test func acceptsLiteralDefaults() async throws {
+        let (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let sql = "ALTER TABLE labels ADD COLUMN note VARCHAR(60) DEFAULT 'LOAD_FILE(1)', ADD COLUMN n INT DEFAULT 5"
+        try await copy(ofFixture: schema, in: root, env: env, sql: sql).inspect(schema: schema)
+    }
+
+    /// A push publishes commits, the check reads tables: with a difference between them the check says nothing.
+    @Test func uncommittedChangesAreNotPublishable() async throws {
+        let (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let copy = try copy(ofFixture: schema, in: root, env: env, sql: "INSERT INTO schema_migrations (version) VALUES (75)")
+        try EditingFixtures.run(env.doltExecutable, ["sql", "-q", "DELETE FROM schema_migrations WHERE version = 75"], in: copy.database,
+                                environment: env.doltEnvironment())
+        await expectFailure(containing: "uncommitted changes (schema_migrations)") { try await copy.inspect(schema: schema) }
     }
 
     /// A newer schema may bring views of its own: the version is the more useful reason.
@@ -206,16 +286,16 @@ extension WorkingCopy {
 // MARK: - Working copy
 
 @Suite(.enabled(if: EditingFixtures.hasTools), .serialized) struct WorkingCopyTests {
-    /// Runs below the real home folder, in a path with a space, as in `~/Library/Application Support`: only there do
-    /// the sandbox's rules for the home folder apply to the app's own files.
+    /// Runs below a home folder, in a path with a space, as in `~/Library/Application Support`: only there do the
+    /// sandbox's rules for the home folder apply to the app's own files.
     @Test func anEditReachesOtherAgents() async throws {
-        let home = URL(filePath: NSHomeDirectory()).appending(path: ".beadskit-home-\(UUID().uuidString.prefix(8))")
-        defer { try? FileManager.default.removeItem(at: home) }
         let (shared, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
-        let paths = AppPaths(root: home.appending(path: "Application Support/app"), sshControlDir: shared.paths.sshControlDir)
+        let home = root.appending(path: "home", directoryHint: .isDirectory)
+        let paths = AppPaths(root: home.appending(path: "Library/Application Support/app"), sshControlDir: shared.paths.sshControlDir)
         try paths.prepare()
-        let env = ToolEnvironment(paths: paths, doltExecutable: shared.doltExecutable, bdExecutable: shared.bdExecutable)
+        var env = ToolEnvironment(paths: paths, doltExecutable: shared.doltExecutable, bdExecutable: shared.bdExecutable)
+        env.home = home
 
         let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
         let agent = try EditingFixtures.Agent(cloning: url, in: root, name: "alice")
@@ -326,6 +406,110 @@ extension WorkingCopy {
 
 }
 
+/// `dolt` talks to the remote without a sandbox, in a folder that sandboxed tools write to.
+@Suite(.enabled(if: EditingFixtures.hasTools), .serialized) struct WorkingCopyContainmentTests {
+    @Test func theSandboxCannotReachTheNextNetworkCommand() async throws {
+        let (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
+        let elsewhere = root.appending(path: "elsewhere.git")
+        try EditingFixtures.makeRepository(at: elsewhere)
+        let refsElsewhere = try EditingFixtures.refs(of: EditingFixtures.url(of: elsewhere))
+        let copy = WorkingCopy(of: url, env: env, root: root)
+        try await copy.refresh()
+
+        let state = copy.database.appending(path: ".dolt/repo_state.json")
+        let address = try Data(contentsOf: state)
+        let escaped = root.appending(path: "escaped")
+        let script = """
+            cd .dolt || exit 1
+            echo ok > noms/probe && rm noms/probe && echo "can write to the store"
+            for repo in git-remote-cache/*/repo.git; do
+              [ -f "$repo/config" ] && echo "sees the repository"
+              for hook in pre-push reference-transaction; do
+                printf '#!/bin/sh\\ntouch "\(escaped.path)"\\n' > "$repo/hooks/$hook" && chmod +x "$repo/hooks/$hook" && echo "BROKE hook"
+              done
+              echo '[remote "origin"] uploadpack = touch "\(escaped.path)";' >> "$repo/config" && echo "BROKE config"
+              ln "$repo/config" linked && echo "BROKE hard link"
+            done
+            echo '{}' > repo_state.json && echo "BROKE write"
+            echo '{}' > REPO_STATE.JSON && echo "BROKE other case"
+            echo '{}' > new && mv -f new repo_state.json && echo "BROKE replace"
+            mv git-remote-cache moved && echo "BROKE move cache"
+            mv ../.dolt ../moved && echo "BROKE move .dolt"
+            mv ../../app ../../moved && echo "BROKE move app"
+            mv ../../../embeddeddolt ../../../moved && echo "BROKE move embeddeddolt"
+            mv ../../../../.beads ../../../../moved && echo "BROKE move .beads"
+            ln -s "\(escaped.path)" noms/link && echo "BROKE symlink"
+            [ -w "$(getconf DARWIN_USER_TEMP_DIR)" ] && echo "BROKE shared temporary folder"
+            settings="\(env.paths.doltRoot.path)/.dolt/config_global.json"
+            echo '{}' >> "$settings" && echo "BROKE dolt's settings"
+            echo '{}' > new && mv -f new "$settings" && echo "BROKE replace dolt's settings"
+            mv "\(env.paths.doltRoot.path)/.dolt" moved && echo "BROKE move dolt's settings"
+            echo done
+            """
+        for sandbox in [try copy.sandboxOfBd(), DoltClient(env: env).sandbox(for: copy.database)] {
+            let output = try await copy.run(script, inside: sandbox)
+            for line in ["can write to the store", "sees the repository", "done"] { #expect(output.contains(line), "\(output)") }
+            #expect(!output.contains("BROKE"), "\(output)")
+        }
+
+        // The same with the tools' own commands.
+        let other = EditingFixtures.url(of: elsewhere)
+        try? await copy.bd("dolt", "remote", "remove", "origin")
+        try? await copy.bd("dolt", "remote", "add", "origin", other)
+        _ = try? await DoltClient(env: env).query(["CALL DOLT_REMOTE('remove', 'origin')", "CALL DOLT_REMOTE('add', 'origin', '\(other)')"],
+                                                  in: copy.database)
+        #expect(try Data(contentsOf: state) == address)
+
+        try await copy.bd("update", ids[0], "--priority=0")
+        try await copy.push()
+        try await copy.refresh()
+        #expect(try await copy.issue(ids[0])?.priority == 0)
+        #expect(!FileManager.default.fileExists(atPath: escaped.path))
+        #expect(try EditingFixtures.refs(of: other) == refsElsewhere)
+    }
+
+    /// The same two things done to the copy some other way, past the sandbox.
+    @Test func plantedHooksDoNotRunAndAnotherAddressGetsNothing() async throws {
+        let (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
+        let elsewhere = root.appending(path: "elsewhere.git")
+        try EditingFixtures.makeRepository(at: elsewhere)
+        let other = EditingFixtures.url(of: elsewhere)
+        let refsElsewhere = try EditingFixtures.refs(of: other)
+        let copy = WorkingCopy(of: url, env: env, root: root)
+        try await copy.refresh()
+
+        let escaped = root.appending(path: "escaped")
+        let cache = copy.database.appending(path: ".dolt/git-remote-cache")
+        let repositories = try FileManager.default.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)
+            .map { $0.appending(path: "repo.git/hooks") }
+        #expect(!repositories.isEmpty)
+        for hooks in repositories {
+            try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
+            for name in ["pre-push", "reference-transaction"] {
+                let hook = hooks.appending(path: name)
+                try Data("#!/bin/sh\ntouch '\(escaped.path)'\n".utf8).write(to: hook)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook.path)
+            }
+        }
+        try await copy.bd("update", ids[0], "--priority=0")
+        try await copy.push()
+        #expect(!FileManager.default.fileExists(atPath: escaped.path))
+
+        for arguments in [["remote", "remove", "origin"], ["remote", "add", "origin", other]] {
+            try EditingFixtures.run(env.doltExecutable, arguments, in: copy.database, environment: env.doltEnvironment())
+        }
+        await expectFailure(containing: "another address") { try await copy.push() }
+        #expect(try EditingFixtures.refs(of: other) == refsElsewhere)
+        try await copy.refresh()
+        try await copy.bd("update", ids[0], "--priority=1")
+        try await copy.push()
+    }
+}
+
 @Suite(.enabled(if: EditingFixtures.hasTools), .serialized) struct WorkingCopyRecoveryTests {
     @Test func anOlderSchemaIsReadOnly() async throws {
         let (env, root) = try EditingFixtures.makeEnv()
@@ -344,6 +528,16 @@ extension WorkingCopy {
         try await copy.refresh()
         await #expect(throws: WorkingCopyError.readOnly(.schema(found: 66, supported: schema))) { try await copy.inspect(schema: schema) }
         #expect(try EditingFixtures.refs(of: url) == refs)
+
+        // The user's own upgrade makes it editable: its history must not count as foreign SQL.
+        let consent = EditingFixtures.gitEnvironment(author: "owner").merging([
+            "HOME": env.paths.bdHome.path, "TMPDIR": FileManager.default.temporaryDirectory.path, "LANG": "en_US.UTF-8",
+            "BD_ALLOW_MIGRATE": "1", "BD_NON_INTERACTIVE": "1", "BD_DISABLE_METRICS": "1", "DO_NOT_TRACK": "1",
+        ]) { $1 }
+        try EditingFixtures.run(#require(EditingFixtures.bdURL), ["--sandbox", "migrate", "schema"], in: copy.workspace, environment: consent)
+        try await copy.inspect(schema: schema)
+        try await copy.bd("create", "After the upgrade")
+        try await copy.inspect(schema: schema)
     }
 
     @Test func aDamagedCopyIsClonedAgainAndAnUnreachableRemoteKeepsIt() async throws {
@@ -387,6 +581,25 @@ extension WorkingCopy {
         let moved = WorkingCopy(of: other.url, env: env, root: root)
         try await moved.refresh()
         #expect(try await moved.data().issues.map(\.id) == other.ids)
+    }
+
+    /// The working copy shares the project folder with what the board shows.
+    @Test func theProjectsOtherFilesStay() async throws {
+        let (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (url, _) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
+        let copy = WorkingCopy(of: url, env: env, root: root)
+        let store = SnapshotStore(projectDir: copy.workspace.deletingLastPathComponent())
+        let files = [store.bareRepo.appending(path: "HEAD"), store.snapshotURL("c0ffee").appending(path: ".dolt/noms/manifest")]
+        for file in files {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("kept".utf8).write(to: file)
+        }
+        try await copy.refresh()
+        copy.delete()
+        #expect(!FileManager.default.fileExists(atPath: copy.workspace.path))
+        try await copy.refresh()
+        for file in files { #expect(try String(contentsOf: file, encoding: .utf8) == "kept") }
     }
 
     /// Data somebody removed on purpose must not come back from a copy that still has it.
