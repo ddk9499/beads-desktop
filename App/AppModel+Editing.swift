@@ -24,6 +24,8 @@ extension AppModel {
         case readOnly(ReadOnlyReason)
     }
 
+    /// Before the second and the third attempt to check `bd`.
+    private static let bdRetryPauses: [Duration] = [.seconds(2), .seconds(10)]
     private static let upgradeGuide =
         URL(string: "https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md")
 
@@ -68,7 +70,14 @@ extension AppModel {
     /// Edits left from the last run. Loaded before any snapshot is shown, so the board never appears without them.
     func loadEdits(_ paths: AppPaths) {
         for project in projects {
-            edits[project.id] = EditQueue(waiting: PendingEditsStore(projectDir: paths.projectDir(project.id)).load())
+            var queue = EditQueue()
+            do {
+                queue = EditQueue(waiting: try PendingEditsStore(projectDir: paths.projectDir(project.id)).load())
+            } catch {
+                let file = (error as? UnreadableEditsFile).map { " The file was kept as \($0.keptAs.lastPathComponent)." }
+                queue.note("Unsent changes from an earlier run could not be read. They were not sent.\(file ?? "")")
+            }
+            edits[project.id] = queue
         }
     }
 
@@ -77,7 +86,7 @@ extension AppModel {
         async let gitName = ActorName.gitGlobal(env: env)
         var problem: String?
         do {
-            let schema = try await BdClient(env: env).info().schema
+            let schema = try await bdInfo(env).schema
             editTools = .ready(EditSender(env: env, schema: schema), schema: schema, gitName: await gitName)
         } catch {
             editTools = .failed("\(error)")
@@ -85,6 +94,22 @@ extension AppModel {
         }
         for project in projects { advanceEdits(project.id) }
         return problem
+    }
+
+    /// One failure doesn't show that `bd` is broken, and calling it broken drops the stored edits: after an update,
+    /// for example, macOS checks the large binary before its first run, which can outlast the timeout.
+    private func bdInfo(_ env: ToolEnvironment) async throws -> BdInfo {
+        let bd = BdClient(env: env)
+        for pause in Self.bdRetryPauses {
+            do {
+                return try await bd.info()
+            } catch BdError.missing {
+                throw BdError.missing
+            } catch {
+                try await Task.sleep(for: pause)
+            }
+        }
+        return try await bd.info()
     }
 
     // MARK: - Making an edit

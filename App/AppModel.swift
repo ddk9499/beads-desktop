@@ -116,16 +116,18 @@ final class AppModel {
     private func checkTools() async {
         guard let env else { return }
         async let editingProblem = checkEditTools(env)
-        var problems: [String] = []
         do {
             async let git = GitClient(env: env).version()
             async let dolt = DoltClient(env: env).version()
             _ = try await (git, dolt)
+            toolWarning = nil
         } catch {
-            problems.append("\(error)")
+            toolWarning = "\(error)"
         }
-        if let problem = await editingProblem { problems.append(problem) }
-        toolWarning = problems.isEmpty ? nil : problems.joined(separator: "\n")
+        // Later than the others if bd needs another try.
+        if let problem = await editingProblem {
+            toolWarning = [toolWarning, problem].compactMap(\.self).joined(separator: "\n")
+        }
     }
 
     // MARK: - Polling
