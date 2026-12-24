@@ -13,7 +13,8 @@ import Testing
 
     static func data(_ issues: [BeadsKit.Issue], _ deps: [Dependency] = [], labels: [BeadsKit.Label] = []) -> BeadsData {
         BeadsData(commit: "abc", schemaVersion: 74, issues: issues, dependencies: deps, labels: labels,
-                  customStatuses: [], tables: ["issues"], skippedRows: 3)
+                  customStatuses: [CustomStatus(name: "qa", category: "wip")],
+                  tables: ["issues"], skippedRows: 3)
     }
 
     static func edit(_ id: String, _ action: EditAction, actor: String = "me", at: Date = when) -> IssueEdit {
@@ -100,6 +101,7 @@ import Testing
         #expect(edited.tables == ["issues"])
         #expect(edited.skippedRows == 3)
         #expect(edited.dependencies == [dep])
+        #expect(edited.customStatuses == data.customStatuses)
     }
 
     @Test func noEditsChangeNothing() {
