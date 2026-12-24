@@ -1,11 +1,11 @@
 # Automatic updates for the bundled dolt (a version pinned in a shell script, which Dependabot can't track).
-# Weekly (and on demand): if the newest stable dolt release that is at least MIN_AGE_DAYS old is newer than the
+# Monthly (and on demand): if the newest stable dolt release that is at least MIN_AGE_DAYS old is newer than the
 # pinned one, pin it with scripts/update-dolt.sh, run the tests and a Debug build on macOS, and open a pull request.
 name: Update dolt
 
 on:
   schedule:
-    - cron: "0 6 * * 1" # Mondays 06:00 UTC
+    - cron: "0 6 1 * *" # the 1st of each month, 06:00 UTC
   workflow_dispatch:
 
 permissions:
