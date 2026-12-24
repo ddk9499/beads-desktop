@@ -442,6 +442,8 @@ extension WorkingCopy {
             mv ../../../../.beads ../../../../moved && echo "BROKE move .beads"
             ln -s "\(escaped.path)" noms/link && echo "BROKE symlink"
             [ -w "$(getconf DARWIN_USER_TEMP_DIR)" ] && echo "BROKE shared temporary folder"
+            echo '{}' > config.json && echo "BROKE local settings"
+            echo '{}' > new && mv -f new config.json && echo "BROKE replace local settings"
             settings="\(env.paths.doltRoot.path)/.dolt/config_global.json"
             echo '{}' >> "$settings" && echo "BROKE dolt's settings"
             echo '{}' > new && mv -f new "$settings" && echo "BROKE replace dolt's settings"

@@ -10,8 +10,8 @@ struct Sandbox {
     /// The user's home folder.
     let home: URL
     /// A Dolt database in one of the writable folders, which `dolt` may later open without a sandbox. So the tool can't
-    /// change where that `dolt` pushes, give its git repositories hooks or settings that run code, or plant links that
-    /// it would follow.
+    /// change where that `dolt` pushes or its settings, give its git repositories hooks or settings that run code, or
+    /// plant links that it would follow.
     var database: URL?
 
     private static let closed = ["/Users", "/Volumes", "/private/tmp", "/private/var/tmp", "/private/var/folders"]
@@ -60,7 +60,7 @@ struct Sandbox {
             writable.contains { folder == $0 || folder.hasPrefix($0 + "/") }
         }
         return """
-        (deny file-write* \(Self.rules("subpath", ["\(store)/git-remote-cache", "\(store)/repo_state.json"])))
+        (deny file-write* \(Self.rules("subpath", ["git-remote-cache", "repo_state.json", "config.json"].map { "\(store)/\($0)" })))
         (deny file-write-unlink \(Self.rules("literal", folders)))
         (deny file-write-create (vnode-type SYMLINK))
         """
