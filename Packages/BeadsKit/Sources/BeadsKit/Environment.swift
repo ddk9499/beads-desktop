@@ -86,13 +86,17 @@ public struct ToolEnvironment: Sendable {
     public let gitExecutable: URL
     public let sshExecutable: URL
     public let doltExecutable: URL
+    /// The bundled `bd`; `nil` = not available, every project is read-only.
+    public let bdExecutable: URL?
 
     public init(paths: AppPaths, gitExecutable: URL = URL(filePath: "/usr/bin/git"),
-                sshExecutable: URL = URL(filePath: "/usr/bin/ssh"), doltExecutable: URL) {
+                sshExecutable: URL = URL(filePath: "/usr/bin/ssh"), doltExecutable: URL,
+                bdExecutable: URL? = nil) {
         self.paths = paths
         self.gitExecutable = gitExecutable
         self.sshExecutable = sshExecutable
         self.doltExecutable = doltExecutable
+        self.bdExecutable = bdExecutable
     }
 
     /// ssh options as argv (used directly for `ssh -T`, and joined into GIT_SSH_COMMAND for git).

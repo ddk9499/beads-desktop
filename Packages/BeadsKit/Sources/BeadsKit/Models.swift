@@ -21,6 +21,23 @@ public struct Issue: Identifiable, Hashable, Codable, Sendable {
         case createdAt = "created_at", updatedAt = "updated_at", closedAt = "closed_at"
     }
 
+    public init(id: String, title: String, status: String, priority: Int, issueType: String, assignee: String? = nil,
+                owner: String? = nil, createdBy: String? = nil, createdAt: Date? = nil, updatedAt: Date? = nil,
+                closedAt: Date? = nil, pinned: Bool = false) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.priority = priority
+        self.issueType = issueType
+        self.assignee = assignee
+        self.owner = owner
+        self.createdBy = createdBy
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.closedAt = closedAt
+        self.pinned = pinned
+    }
+
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -58,6 +75,11 @@ public struct Label: Hashable, Codable, Sendable {
     public let label: String
 
     enum CodingKeys: String, CodingKey { case issueID = "issue_id", label }
+
+    public init(issueID: String, label: String) {
+        self.issueID = issueID
+        self.label = label
+    }
 }
 
 public struct CustomStatus: Hashable, Codable, Sendable {
