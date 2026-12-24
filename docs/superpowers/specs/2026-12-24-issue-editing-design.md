@@ -234,7 +234,7 @@ For all pending edits of a project:
    is no copy. A copy that cannot be refreshed is deleted and cloned again.
 2. **Check** with `dolt`, before any `bd` command runs, that beads tables are real tables, not views (the reader's
    rule), and that the schema version is the supported one. beads' own views `ready_issues` and `blocked_issues` are
-   expected and do not fail the check. If it fails, stop: the project becomes read-only.
+   expected, with exactly the text `bd` gives them. If the check fails, stop: the project becomes read-only.
 3. **Apply** each edit in order:
    - read the issue from the copy; if it is gone, drop the edit and say so;
    - if it already has the wanted value, the edit is done;
@@ -244,8 +244,10 @@ For all pending edits of a project:
    - check the reasons for confirmation again (see "Forcing");
    - run the commands, then read the issue back. The result counts, not the exit code: `undefer` and `reopen` exit 0
      even when they did nothing. If the wanted value is not there, return the copy to its state before this edit and
-     report the reason.
-4. **Check the schema version again**, with `dolt`. `bd` 1.4.2 should not upgrade a database without consent; this is
+     report the reason;
+   - a `bd` that crashed, timed out or no longer works on the copy has not refused anything: the edit stays pending.
+4. **Check the copy again**, with `dolt`: everything from step 2, and that nothing is left uncommitted, because a push
+   publishes only commits. `bd` 1.4.2 should not upgrade a database without consent; this is
    the second safety net. If the version changed, delete the copy and stop. Nothing has been published at this point.
 5. **Push** with `dolt`. If it is rejected because someone else pushed, go back to step 1. After 3 rejections in a row,
    treat it as a remote error.
@@ -302,8 +304,15 @@ The database comes from an untrusted repository, and `bd` is a new program that 
   with 1.4.2.
 - Only `dolt` clone, fetch and push get network access. They use the project's SSH key, pinned host keys and options
   exactly as existing `git` calls do.
-- The check before `bd` opens the copy also refuses SQL triggers and stored procedures, because writes could run them.
-  Databases made by `bd` 1.4.2 have none.
+- The check before `bd` opens the copy also refuses all SQL that `bd` itself did not put there, because writes could run
+  it: triggers, stored procedures, events, generated columns, and any expression default, CHECK constraint or view whose
+  text is not one that `bd` 1.4.2 creates. This matters: a generated column with `LOAD_FILE('…')` made an ordinary edit
+  publish a file from the user's Mac (reproduced).
+- As a second line, `bd`'s sandbox also denies reading the usual places for other people's files outside the home folder:
+  shared temporary folders except its own, `/Volumes`, `/Users`.
+- What runs in the sandbox must not reach the unsandboxed `dolt` that follows. The git repository `dolt` keeps inside the
+  database folder and the file with the push address are not writable from the sandbox, and the address is compared again
+  before each push.
 - No shell. Issue ids are validated with the reader's rule and must not start with `-`. Values are passed as
   `--flag=value`, so a value starting with `-` is not taken for a flag.
 - **Git author.** `dolt push` makes git commits on `refs/dolt/data` and on a small branch `__dolt_remote_info__` that
