@@ -1,10 +1,11 @@
-import AppKit
 import BeadsKit
 import SwiftUI
 
-/// Inspector for one bead: fields, hierarchy, dependencies (clickable), long text, comments.
+/// Inspector for one bead: fields (menus if the project is editable), hierarchy, dependencies (clickable), long text,
+/// comments.
 struct IssueDetailView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.issueEditing) private var editing
     let projectID: UUID
     let issue: Issue
     let board: BoardIndex
@@ -18,6 +19,7 @@ struct IssueDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 header
+                readOnlyNote
                 fields
                 hierarchy
                 dependencies
@@ -38,13 +40,11 @@ struct IssueDetailView: View {
             HStack(spacing: 6) {
                 Image(systemName: Style.typeSymbol(issue.issueType)).foregroundStyle(.secondary)
                 Text(issue.id).font(.callout.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(issue.id, forType: .string)
-                } label: { Image(systemName: "doc.on.doc") }
+                Button { issue.copyID() } label: { Image(systemName: "doc.on.doc") }
                     .buttonStyle(.borderless).help("Copy ID")
                 Spacer()
-                PriorityBadge(priority: issue.priority)
+                if editing.pendingIssueIDs.contains(issue.id) { PendingMark() }
+                priority
                 Button { selection = nil } label: { Image(systemName: "xmark") }
                     .buttonStyle(.borderless)
                     .help("Close details (Esc)")
@@ -67,11 +67,37 @@ struct IssueDetailView: View {
         }
     }
 
+    @ViewBuilder private var priority: some View {
+        if editing.canEdit(.priority, of: issue) {
+            FieldMenu(field: .priority, spokenValue: "P\(issue.priority)") {
+                PriorityMenuItems(issue: issue, board: board)
+            } value: {
+                PriorityBadge(priority: issue.priority)
+            }
+            .padding(.trailing, 5) // Its highlight must not touch the close button.
+        } else {
+            PriorityBadge(priority: issue.priority)
+        }
+    }
+
+    /// Why the project can't be edited. An empty reason (still finding out) shows nothing.
+    @ViewBuilder private var readOnlyNote: some View {
+        if let text = editing.readOnlyText, !text.isEmpty {
+            VStack(alignment: .leading, spacing: 2) {
+                Label(text, systemImage: "lock").foregroundStyle(.secondary).textSelection(.enabled)
+                if let help = editing.readOnlyHelp { Link("How to upgrade a project…", destination: help) }
+            }
+            .font(.caption)
+        }
+    }
+
     private var fields: some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
-            row("Status", issue.status)
-            row("Type", issue.issueType)
-            if let assignee = issue.assignee { row("Assignee", assignee) }
+            row(.status, issue.status) { StatusMenuItems(issue: issue, board: board) }
+            row(.type, issue.issueType) { TypeMenuItems(issue: issue, board: board) }
+            if let assignee = issue.assignee ?? (editing.isEditable ? "Nobody" : nil) {
+                row(.assignee, assignee) { AssigneeMenuItems(issue: issue, board: board) }
+            }
             if let owner = issue.owner { row("Owner", owner) }
             GridRow {
                 Text("Created by").foregroundStyle(.secondary)
@@ -80,11 +106,10 @@ struct IssueDetailView: View {
             if let d = issue.createdAt { row("Created", d.relative, help: d.formatted()) }
             if let d = issue.updatedAt { row("Updated", d.relative, help: d.formatted()) }
             if let d = issue.closedAt { row("Closed", d.relative, help: d.formatted()) }
-            let labels = board.labels[issue.id] ?? []
-            if !labels.isEmpty {
+            if editing.isEditable || board.labels[issue.id]?.isEmpty == false {
                 GridRow {
-                    Text("Labels").foregroundStyle(.secondary)
-                    FlowLayout(spacing: 4) { ForEach(labels, id: \.self) { LabelChip(text: $0) } }
+                    Text(EditField.labels.title).foregroundStyle(.secondary)
+                    LabelsEditor(issue: issue, board: board)
                 }
             }
         }
@@ -177,6 +202,19 @@ struct IssueDetailView: View {
         }
     }
 
+    /// A row whose value is a menu if the user can change it, and plain text otherwise.
+    private func row<Items: View>(_ field: EditField, _ value: String, @ViewBuilder items: @escaping () -> Items) -> some View {
+        GridRow {
+            Text(field.title).foregroundStyle(.secondary)
+            if editing.canEdit(field, of: issue) {
+                FieldMenu(field: field, spokenValue: value, items: items) { Text(value).lineLimit(1) }
+                    .editPrompts(issue: issue)
+            } else {
+                Text(value).textSelection(.enabled)
+            }
+        }
+    }
+
     private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title).font(.headline)
@@ -251,3 +289,25 @@ struct FlowLayout: Layout {
         return (CGSize(width: maxX, height: y + rowHeight), points)
     }
 }
+
+#if DEBUG
+/// The inspector without the texts and comments: those come from the project's files.
+private struct DetailPreview: View {
+    let id: String
+    let editing: IssueEditing
+
+    var body: some View {
+        if let issue = SampleBoard.board.issuesByID[id] {
+            IssueDetailView(projectID: UUID(), issue: issue, board: SampleBoard.board, selection: .constant(id))
+                .environment(AppModel())
+                .environment(\.issueEditing, editing)
+                .frame(width: 400, height: 420)
+        }
+    }
+}
+
+#Preview("Editable") { DetailPreview(id: "bd-1", editing: SampleBoard.editable) }
+#Preview("Pending, nobody assigned") { DetailPreview(id: "bd-2", editing: SampleBoard.editable) }
+#Preview("Status set by a tool") { DetailPreview(id: "bd-4", editing: SampleBoard.editable) }
+#Preview("Read-only") { DetailPreview(id: "bd-1", editing: SampleBoard.readOnly) }
+#endif
