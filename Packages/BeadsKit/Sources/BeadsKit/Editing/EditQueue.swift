@@ -69,14 +69,14 @@ public struct EditQueue: Sendable {
         waiting = left
         inFlight = []
         switch report.stop {
-        case .retryLater(let message):
+        case .retryLater(let message) where !waiting.isEmpty:
             failureCount += 1
             failure = message
             let doubled = Self.firstRetryDelay * pow(2, Double(failureCount - 1))
             nextAttempt = now + min(doubled, Self.longestRetryDelay)
         case .readOnly(let reason):
             dropAll(reason)
-        case nil:
+        case .retryLater, nil: // nothing to retry means no banner either
             clearFailure()
         }
     }
@@ -148,14 +148,21 @@ public struct PendingEditsStore: Sendable {
             return
         }
         let data = try JSONEncoder().encode(File(version: Self.version, edits: edits))
-        // Written next to the target and renamed over it: atomic, and never readable by others, not even briefly.
+        // Written next to the target and renamed over it: atomic. Created with its mode, so never readable by others.
         let staging = url.appendingPathExtension("tmp")
         try? fm.removeItem(at: staging)
-        guard fm.createFile(atPath: staging.path, contents: data, attributes: [.posixPermissions: 0o600]),
-              rename(staging.path, url.path) == 0 else {
-            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        let descriptor = open(staging.path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
+        guard descriptor >= 0 else { throw Self.lastError() }
+        do {
+            let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+            try handle.write(contentsOf: data)
+            try handle.close()
+            guard rename(staging.path, url.path) == 0 else { throw Self.lastError() }
+        } catch {
             try? fm.removeItem(at: staging)
             throw error
         }
     }
+
+    private static func lastError() -> POSIXError { POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
 }

@@ -90,7 +90,7 @@ private func failOnce(_ queue: inout EditQueue, now: Date = t0) {
         #expect(queue.waiting.map(\.edit) == [edit])
     }
 
-    @Test func droppedEditsLeaveOneNoticeEachInOrder() {
+    @Test func droppedEditsLeaveOneNoticeEachInOrder() throws {
         var queue = EditQueue()
         let first = makeEdit("bd-1"), second = makeEdit("bd-2")
         queue.add(first)
@@ -102,7 +102,7 @@ private func failOnce(_ queue: inout EditQueue, now: Date = t0) {
         #expect(queue.saved.isEmpty)
         #expect(queue.notices.map(\.text) == [EditMessages.dropped(first, .notWritten),
                                               EditMessages.dropped(second, .gone)])
-        queue.dismissNotice(queue.notices[0].id)
+        queue.dismissNotice(try #require(queue.notices.first).id)
         #expect(queue.notices.map(\.text) == [EditMessages.dropped(second, .gone)])
     }
 
@@ -286,6 +286,16 @@ private func failOnce(_ queue: inout EditQueue, now: Date = t0) {
         #expect(!queue.isSending)
         #expect(queue.saved.isEmpty)
         #expect(queue.waiting.count == 1)
+    }
+
+    @Test func aFailureWithNothingLeftToRetryIsNotKept() {
+        var queue = EditQueue()
+        queue.add(makeEdit())
+        _ = queue.beginSend()
+        queue.dropAll(.noWriteAccess)
+        queue.finish(report(stop: .retryLater("offline")), now: t0)
+        #expect(queue.failure == nil)
+        #expect(queue.nextAttempt == nil)
     }
 
     @Test func discardDropsWaitingEditsSilently() {
