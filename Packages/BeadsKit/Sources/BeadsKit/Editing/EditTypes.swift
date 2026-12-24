@@ -87,7 +87,7 @@ public struct PendingEdit: Hashable, Codable, Sendable {
 public enum ReadOnlyReason: Hashable, Codable, Sendable {
     case schema(found: Int, supported: Int)
     case bdUnavailable(String)
-    /// Views in place of tables, triggers or stored procedures.
+    /// Any SQL in the database that `bd` did not create; the text says what was found.
     case unsafeDatabase(String)
     case noWriteAccess
 }
