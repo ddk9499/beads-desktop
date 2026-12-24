@@ -259,9 +259,11 @@ wanted values already there.
 blockers, epic progress and filters all follow from the existing rules. New snapshots arriving meanwhile get the same
 treatment.
 
-**Change detection** (notifications, highlights) compares snapshots without pending edits. Before comparing, edits that
-the new snapshot contains for the first time are applied to the old one. What is left is other people's changes; an edit
-that was dropped never shows up as a change.
+**Change detection** (notifications, highlights) compares snapshots without pending edits. Before comparing, the user's
+own edits are applied to the old one: those saved since then, and pending ones that the new snapshot already contains
+(their push landed, but the app did not learn it). Pending edits of one issue are judged together, in order: a claim
+followed by a close counts as contained when the issue is closed under the user's name. What is left is other people's
+changes; an edit that was dropped never shows up as a change.
 
 **Speed.** A local command takes about 0.4 s. Over SSH, `dolt` 2.8.4 cloned this repository's beads data in 6 s and
 fetched in 6 s, using the Mac's own ssh setup. In the spike a push to GitHub took about 12 s with a shared connection,
