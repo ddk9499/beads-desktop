@@ -57,7 +57,7 @@ public struct EditQueue: Sendable {
     }
 
     public mutating func finish(_ report: SendReport, now: Date) {
-        // Only what this send was given: edits added meanwhile, or already dropped, have no say in it.
+        // Only what this send was given: edits added meanwhile have no say in it.
         var left: [PendingEdit] = []
         for pending in waiting {
             switch inFlight.contains(pending.edit.id) ? report.outcomes[pending.edit.id] : nil {
@@ -90,11 +90,13 @@ public struct EditQueue: Sendable {
         clearFailure()
     }
 
-    /// Drops everything with one notice listing the edits.
+    /// Drops everything that is not in flight, with one notice listing the edits. Edits in flight may already be
+    /// on the remote, so `finish` settles them; after a send that ended without `.readOnly`, call this again for
+    /// those it left waiting.
     public mutating func dropAll(_ reason: ReadOnlyReason) {
-        if !waiting.isEmpty { note(EditMessages.droppedAll(waiting.map(\.edit), reason)) }
-        waiting = []
-        clearFailure()
+        let dropped = waiting.filter { !inFlight.contains($0.edit.id) }
+        if !dropped.isEmpty { note(EditMessages.droppedAll(dropped.map(\.edit), reason)) }
+        discard()
     }
 
     /// A sync that started after these edits were saved has finished.

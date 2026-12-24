@@ -272,28 +272,61 @@ private func failOnce(_ queue: inout EditQueue, now: Date = t0) {
         #expect(queue.nextAttempt == t0 + 30)
     }
 
-    @Test func dropAllDuringASendKeepsTheSendRunningUntilItFinishes() {
+    /// A queue whose first edit is being sent while the project turns out read-only.
+    private func droppedDuringASend() -> (queue: EditQueue, sent: IssueEdit, later: IssueEdit) {
         var queue = EditQueue()
-        let edit = makeEdit()
-        queue.add(edit)
+        let sent = makeEdit("bd-1"), later = makeEdit("bd-2")
+        queue.add(sent)
         _ = queue.beginSend()
+        queue.add(later)
         queue.dropAll(.noWriteAccess)
-        queue.add(makeEdit("bd-2"))
+        return (queue, sent, later)
+    }
+
+    @Test func dropAllSparesEditsInFlight() {
+        var (queue, sent, later) = droppedDuringASend()
+        #expect(queue.waiting.map(\.edit) == [sent])
+        #expect(queue.notices.map(\.text) == [EditMessages.droppedAll([later], .noWriteAccess)])
         #expect(queue.isSending)
         #expect(queue.beginSend().isEmpty)
+        queue.dropAll(.noWriteAccess)
+        #expect(queue.notices.count == 1)
+    }
 
-        queue.finish(report([(edit, .saved)]), now: t0)
-        #expect(!queue.isSending)
+    @Test func anEditSavedAfterDropAllIsSaved() {
+        var (queue, sent, _) = droppedDuringASend()
+        queue.finish(report([(sent, .saved)]), now: t0)
+        #expect(queue.saved == [sent])
+        #expect(queue.waiting.isEmpty)
+        #expect(queue.notices.count == 1) // only the one about the edit that was not in flight
+    }
+
+    @Test func anEditDroppedAfterDropAllGetsOneNotice() {
+        var (queue, sent, _) = droppedDuringASend()
+        queue.finish(report([(sent, .dropped(.gone))]), now: t0)
+        #expect(queue.waiting.isEmpty)
         #expect(queue.saved.isEmpty)
-        #expect(queue.waiting.count == 1)
+        #expect(queue.notices.count == 2)
+        #expect(queue.notices.last?.text == EditMessages.dropped(sent, .gone))
+    }
+
+    @Test func anEditLeftByTheSendIsDroppedByTheNextDropAll() {
+        var (queue, sent, _) = droppedDuringASend()
+        queue.finish(report(stop: .retryLater("offline")), now: t0)
+        #expect(queue.waiting.map(\.edit) == [sent])
+        queue.dropAll(.noWriteAccess)
+        #expect(queue.waiting.isEmpty)
+        #expect(queue.notices.count == 2)
+        #expect(queue.notices.last?.text == EditMessages.droppedAll([sent], .noWriteAccess))
+        #expect(queue.failure == nil)
     }
 
     @Test func aFailureWithNothingLeftToRetryIsNotKept() {
         var queue = EditQueue()
-        queue.add(makeEdit())
+        let edit = makeEdit()
+        queue.add(edit)
         _ = queue.beginSend()
-        queue.dropAll(.noWriteAccess)
-        queue.finish(report(stop: .retryLater("offline")), now: t0)
+        queue.finish(report([(edit, .saved)], stop: .retryLater("offline")), now: t0)
         #expect(queue.failure == nil)
         #expect(queue.nextAttempt == nil)
     }
