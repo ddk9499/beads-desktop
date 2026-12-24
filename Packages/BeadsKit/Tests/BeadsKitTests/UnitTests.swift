@@ -130,7 +130,8 @@ import Testing
 
     @Test func schemaSupport() {
         #expect(BeadsReader.support(for: 64) == .supported)
-        #expect(BeadsReader.support(for: 70) == .newerThanTested(70))
+        #expect(BeadsReader.support(for: 74) == .supported)
+        #expect(BeadsReader.support(for: 75) == .newerThanTested(75))
         #expect(BeadsReader.support(for: 10) == .olderThanTested(10))
     }
 

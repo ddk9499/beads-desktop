@@ -20,9 +20,11 @@ enum Offline {
         return (ToolEnvironment(paths: paths, doltExecutable: doltURL ?? URL(filePath: "/usr/bin/false")), root)
     }
 
-    /// Copies the committed schema-66 fixture into a fresh Dolt database dir (dolt writes a LOCK file into it).
-    static func fixtureDatabase(in root: URL) throws -> URL {
-        let source = try #require(Bundle.module.url(forResource: "noms", withExtension: nil, subdirectory: "Fixtures/schema66"))
+    /// Copies a committed fixture into a fresh Dolt database dir (dolt writes a LOCK file into it).
+    /// Both hold the same issues: schema 66 was written by bd 1.3.x, schema 74 is that database migrated by bd 1.4.2.
+    static func fixtureDatabase(schema: Int = 66, in root: URL) throws -> URL {
+        let source = try #require(Bundle.module.url(forResource: "noms", withExtension: nil,
+                                                    subdirectory: "Fixtures/schema\(schema)"))
         let db = root.appending(path: "db")
         try FileManager.default.createDirectory(at: db.appending(path: ".dolt"), withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: source, to: db.appending(path: ".dolt/noms"))
@@ -59,12 +61,13 @@ enum Offline {
 }
 
 @Suite(.enabled(if: Offline.hasDolt), .serialized) struct ReaderFixtureTests {
-    @Test func readsSchema66Fixture() async throws {
+    @Test(arguments: [66, 74]) func readsFixture(schema: Int) async throws {
         let (env, root) = try Offline.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
-        let db = try Offline.fixtureDatabase(in: root)
+        let db = try Offline.fixtureDatabase(schema: schema, in: root)
         let data = try await BeadsReader(dolt: DoltClient(env: env)).read(snapshot: db, commit: "fixture")
-        #expect(data.schemaVersion == 66)
+        #expect(data.schemaVersion == schema)
+        #expect(BeadsReader.support(for: data.schemaVersion) == .supported)
         #expect(data.issues.count == 6)
         #expect(data.skippedRows == 0)
         #expect(data.tables.isSuperset(of: ["issues", "comments", "dependencies", "labels"]))
