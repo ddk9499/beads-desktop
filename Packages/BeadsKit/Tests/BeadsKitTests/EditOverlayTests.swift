@@ -178,4 +178,32 @@ import Testing
         let changes = Self.foreign(old, new, pending: [Self.edit("a", .addLabel("ui"))])
         #expect(changes.map(\.id) == ["reassigned:a"])
     }
+
+    @Test func landedClaimAndCloseAreNotAChange() {
+        let old = Self.data([Self.issue("a")])
+        let new = Self.data([Self.issue("a", "closed", assignee: "me")])
+        let pending = [Self.edit("a", .status("in_progress")), Self.edit("a", .status("closed"))]
+        #expect(Self.foreign(old, new, pending: pending).isEmpty)
+    }
+
+    @Test func landedReleaseOfASavedClaimIsNotAChange() {
+        let data = Self.data([Self.issue("a")])
+        #expect(Self.foreign(data, data, saved: [Self.edit("a", .status("in_progress"))],
+                             pending: [Self.edit("a", .status("open"))]).isEmpty)
+    }
+
+    @Test func editsAfterTheLandedRunDoNotHideForeignChanges() {
+        let old = Self.data([Self.issue("a")])
+        let new = Self.data([Self.issue("a", "in_progress", priority: 0)])
+        let pending = [Self.edit("a", .priority(1)), Self.edit("a", .priority(0)), Self.edit("a", .status("closed"))]
+        #expect(Self.foreign(old, new, pending: pending).map(\.id) == ["moved:a"])
+    }
+
+    @Test func pendingEditsAreJudgedPerIssue() {
+        let old = Self.data([Self.issue("a"), Self.issue("b")])
+        let new = Self.data([Self.issue("a", "closed", assignee: "me"), Self.issue("b", assignee: "bee")])
+        let pending = [Self.edit("a", .status("in_progress")), Self.edit("b", .status("closed")),
+                       Self.edit("a", .status("closed"))]
+        #expect(Self.foreign(old, new, pending: pending).map(\.id) == ["reassigned:b"])
+    }
 }

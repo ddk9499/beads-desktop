@@ -95,16 +95,21 @@ extension ChangeDetector {
     ///   - pending: own edits whose push may have landed anyway.
     public static func foreignChanges(from old: BeadsData, to new: BeadsData, saved: [IssueEdit],
                                       pending: [IssueEdit]) -> [IssueChange] {
-        let before = EditOverlay.states(of: pending, in: old)
-        let after = EditOverlay.states(of: pending, in: new)
-        /// An issue that is gone contains nothing.
-        func contains(_ state: EditOverlay.State?, _ edit: IssueEdit) -> Bool {
-            guard let state else { return false }
-            var applied = state
-            applied.apply(edit)
-            return applied.hasSameValues(as: state)
+        // A push carries all edits made until then, so per issue the longest run of pending edits, from the first one
+        // on, that `new` contains has landed. Only the whole run counts: a later edit may overwrite an earlier one.
+        // An issue that is gone contains nothing.
+        let current = EditOverlay.states(of: pending, in: new)
+        var replayed = current
+        var unconfirmed: [String: [IssueEdit]] = [:]
+        var landed: [IssueEdit] = []
+        for edit in pending {
+            guard let state = current[edit.issueID] else { continue }
+            replayed[edit.issueID]?.apply(edit)
+            unconfirmed[edit.issueID, default: []].append(edit)
+            if replayed[edit.issueID]?.hasSameValues(as: state) == true {
+                landed += unconfirmed.removeValue(forKey: edit.issueID) ?? []
+            }
         }
-        let landed = pending.filter { contains(after[$0.issueID], $0) && !contains(before[$0.issueID], $0) }
         let baseline = EditOverlay.apply(saved + landed, to: old)
         return changes(from: BoardIndex(baseline), to: BoardIndex(new))
     }
