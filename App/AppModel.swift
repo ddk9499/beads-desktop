@@ -6,7 +6,12 @@ import Observation
 final class AppModel {
     /// Per-project UI state. Data and errors are independent: a failed refresh keeps showing the last snapshot.
     struct ProjectState {
+        /// The last snapshot as it was read, without the user's own edits.
+        var data: BeadsData?
+        /// What the views show: `data` with the user's edits on top.
         var board: BoardIndex?
+        /// Number of the rebuild that made `board`.
+        var boardRevision = 0
         var snapshot: URL?
         var isSyncing = false
         var error: String?
@@ -46,9 +51,20 @@ final class AppModel {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     /// One running sync per project; later callers await the same task (coalescing happens here, so a change
     /// set is computed and notified exactly once).
-    @ObservationIgnored private var syncTasks: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private(set) var syncTasks: [UUID: Task<Void, Never>] = [:]
     /// Last successful sync per project (memory only: persisting it would rewrite projects.json on every poll).
     private(set) var lastSync: [UUID: Date] = [:]
+    @ObservationIgnored private var lastBoardRevision = 0
+
+    // Editing: driven by AppModel+Editing.swift, but an extension can't hold stored properties.
+
+    /// The user's edits. Every project in the list has a queue; a removed one has none.
+    var edits: [UUID: EditQueue] = [:]
+    var editTools = EditTools.checking
+    /// Projects that turned out read-only during a send; remembered until the app restarts.
+    var lockedProjects: [UUID: ReadOnlyReason] = [:]
+    /// The running send of a project, at most one.
+    @ObservationIgnored var sendTasks: [UUID: Task<Void, Never>] = [:]
 
     @ObservationIgnored private var service: SyncService?
     @ObservationIgnored private var projectsFile: ProjectsFile?
@@ -67,15 +83,20 @@ final class AppModel {
         do {
             let paths = try AppPaths.standard(bundleID: Self.bundleID)
             try paths.prepare()
-            let dolt = Bundle.main.bundleURL.appending(path: "Contents/Helpers/dolt")
+            let helpers = Bundle.main.bundleURL.appending(path: "Contents/Helpers")
+            let dolt = helpers.appending(path: "dolt")
             guard FileManager.default.isExecutableFile(atPath: dolt.path) else {
                 throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Bundled dolt binary is missing"])
             }
-            let env = ToolEnvironment(paths: paths, doltExecutable: dolt)
+            // Without bd everything can still be shown; projects are read-only then.
+            let bd = helpers.appending(path: "bd")
+            let env = ToolEnvironment(paths: paths, doltExecutable: dolt,
+                                      bdExecutable: FileManager.default.isExecutableFile(atPath: bd.path) ? bd : nil)
             self.env = env
             service = SyncService(env: env)
             projectsFile = ProjectsFile(url: paths.projectsFile)
             projects = try projectsFile?.load() ?? []
+            loadEdits(paths)
         } catch {
             setupError = "\(error)"
             return
@@ -91,17 +112,20 @@ final class AppModel {
         await checkTools()
     }
 
-    /// Self-check of git and dolt. A failure is reported but doesn't stop cached data from showing.
+    /// Self-check of git, dolt and bd. A failure is reported but doesn't stop cached data from showing.
     private func checkTools() async {
         guard let env else { return }
+        async let editingProblem = checkEditTools(env)
+        var problems: [String] = []
         do {
             async let git = GitClient(env: env).version()
             async let dolt = DoltClient(env: env).version()
             _ = try await (git, dolt)
-            toolWarning = nil
         } catch {
-            toolWarning = "\(error)"
+            problems.append("\(error)")
         }
+        if let problem = await editingProblem { problems.append(problem) }
+        toolWarning = problems.isEmpty ? nil : problems.joined(separator: "\n")
     }
 
     // MARK: - Polling
@@ -120,22 +144,29 @@ final class AppModel {
                 guard let self else { return }
                 self.scheduler.interval = AppModel.pollInterval
                 self.syncDue(minAge: nil)
+                for project in self.projects { self.advanceEdits(project.id) }
             }
         }
     }
 
     /// Starts (without waiting) syncs for projects the scheduler says are due.
     private func syncDue(minAge: TimeInterval?) {
-        let busy = Set(syncTasks.keys)
-        for id in scheduler.due(projects.map(\.id), now: .now, minAge: minAge, busy: busy) {
-            Task { await sync(id) }
-        }
+        let ids = projects.map(\.id), busy = Set(syncTasks.keys)
+        var due = Set(scheduler.due(ids, now: .now, minAge: minAge, busy: busy))
+        // Saved edits wait for a sync that finds them on the remote. If the one after the send failed, it is
+        // repeated, in manual mode too.
+        due.formUnion(ids.filter {
+            edits[$0]?.saved.isEmpty == false && !busy.contains($0) && (scheduler.retryAt($0) ?? .distantPast) <= .now
+        })
+        for id in due { startSync(id) }
     }
 
-    /// App came to the front: refresh anything not synced in the last few seconds (not in manual mode).
+    /// App came to the front: refresh anything not synced in the last few seconds (not in manual mode), and
+    /// send what still waits.
     func appDidBecomeActive() {
         scheduler.interval = Self.pollInterval
         syncDue(minAge: 10)
+        for project in projects { retryEdits(project.id) }
     }
 
     func state(of id: UUID) -> ProjectState { states[id] ?? ProjectState() }
@@ -149,12 +180,13 @@ final class AppModel {
         if let existing = projects.first(where: { $0.remote == remote }) { return existing }
         let project = Project(remote: remote, identity: SSHIdentity(privateKeyPath: keyPath))
         projects.append(project)
+        edits[project.id] = EditQueue()
         try save()
         Task { await sync(project.id) }
         return project
     }
 
-    /// Removes the project from the list now; its running sync is cancelled and awaited before its
+    /// Removes the project from the list now; its running sync and send are cancelled and awaited before its
     /// data folder is deleted, so nothing is recreated afterwards.
     func removeProject(_ id: UUID) {
         projects.removeAll { $0.id == id }
@@ -165,8 +197,10 @@ final class AppModel {
         try? save()
         let running = syncTasks[id]
         running?.cancel()
+        let sending = forgetEdits(id)
         Task {
             await running?.value
+            await sending?.value
             await service?.remove(id)
         }
     }
@@ -184,7 +218,9 @@ final class AppModel {
 
     func loadCachedThenSync(_ id: UUID) async {
         guard let service, let project = project(id) else { return }
-        if state(of: id).board == nil, let (data, url) = try? await service.loadCached(project) {
+        // Looked at again after reading: a sync may have been faster, and its data is newer.
+        if state(of: id).data == nil, let (data, url) = try? await service.loadCached(project),
+           state(of: id).data == nil {
             await apply(data, snapshot: url, to: id)
         }
         await sync(id)
@@ -197,36 +233,52 @@ final class AppModel {
     }
 
     /// Syncs a project; concurrent calls for the same project share one run.
-    func sync(_ id: UUID) async {
-        if let running = syncTasks[id] {
-            await running.value
-            return
+    func sync(_ id: UUID) async { await startSync(id).value }
+
+    /// A sync and a send of one project never overlap: a snapshot fetched while a push lands could contain an edit
+    /// that doesn't count as saved yet. So this run waits for a send that is under way (and shows as syncing
+    /// meanwhile), and no send starts until it is over.
+    @discardableResult
+    func startSync(_ id: UUID) -> Task<Void, Never> {
+        if let running = syncTasks[id] { return running }
+        let task = Task {
+            await sendTasks[id]?.value
+            await performSync(id)
+            states[id]?.isSyncing = false
+            syncTasks[id] = nil
+            advanceEdits(id)
         }
-        let task = Task { await performSync(id) }
         syncTasks[id] = task
-        await task.value
-        syncTasks[id] = nil
+        if project(id) != nil { states[id, default: ProjectState()].isSyncing = true }
+        return task
     }
 
     private func performSync(_ id: UUID) async {
         guard let service, let project = project(id) else { return }
-        states[id, default: ProjectState()].isSyncing = true
-        defer { states[id]?.isSyncing = false }
+        // On the remote before this run looks at it, so whatever it finds contains them.
+        let saved = edits[id]?.saved ?? []
         do {
             switch try await service.sync(project) {
             case .unchanged:
-                if state(of: id).board == nil, let (data, url) = try await service.loadCached(project) {
-                    await apply(data, snapshot: url, to: id)
+                let shown = state(of: id)
+                if let data = shown.data, let url = shown.snapshot {
+                    if !saved.isEmpty { await apply(data, snapshot: url, synced: saved, to: id) }
+                } else if let (data, url) = try await service.loadCached(project) {
+                    await apply(data, snapshot: url, synced: saved, to: id)
                 }
             case let .updated(data, snapshot, refID):
-                let previous = state(of: id).board
-                await apply(data, snapshot: snapshot, to: id)
+                let previous = state(of: id).data
+                let waiting = edits[id]?.waiting.map(\.edit) ?? []
+                await apply(data, snapshot: snapshot, synced: saved, to: id)
                 update(id) {
                     $0.lastCommit = data.commit
                     $0.lastRefID = refID
                 }
-                if let previous, let current = state(of: id).board {
-                    noteChanges(ChangeDetector.changes(from: previous, to: current), project: id)
+                if let previous {
+                    let changes = await Task.detached(priority: .userInitiated) {
+                        ChangeDetector.foreignChanges(from: previous, to: data, saved: saved, pending: waiting)
+                    }.value
+                    noteChanges(changes, project: id)
                 }
             }
             guard self.project(id) != nil else { return }
@@ -245,36 +297,57 @@ final class AppModel {
     }
 
     private func noteChanges(_ changes: [IssueChange], project id: UUID) {
-        guard !changes.isEmpty else { return }
+        guard !changes.isEmpty, let project = project(id) else { return }
         let now = Date.now
         var recent = (recentChanges[id] ?? [:]).filter { now.timeIntervalSince($0.value.at) < Self.highlightDuration }
         for change in changes where recent[change.issue.id] == nil || change.kind != .reassigned {
             recent[change.issue.id] = RecentChange(kind: change.kind, at: now)
         }
         recentChanges[id] = recent
-        if let project = project(id) { Notifier.shared.post(changes, project: project) }
+        Notifier.shared.post(changes, project: project)
     }
 
-    private func apply(_ data: BeadsData, snapshot: URL, to id: UUID) async {
-        let board = await Task.detached(priority: .userInitiated) { BoardIndex(data) }.value
-        guard projects.contains(where: { $0.id == id }) else { return }
-        states[id, default: ProjectState()].board = board
+    /// Takes over a snapshot and forgets the edits it is known to contain in one step, so the board never
+    /// shows one without the other.
+    private func apply(_ data: BeadsData, snapshot: URL, synced: [IssueEdit] = [], to id: UUID) async {
+        guard project(id) != nil else { return }
+        states[id, default: ProjectState()].data = data
         states[id]?.snapshot = snapshot
+        edits[id]?.synced(Set(synced.map(\.id)))
+        await rebuildBoard(id)?.value
+    }
+
+    /// Starts rebuilding the board from the last snapshot and the user's edits. A rebuild that finishes late
+    /// never replaces a newer one.
+    @discardableResult
+    func rebuildBoard(_ id: UUID) -> Task<Void, Never>? {
+        guard let data = states[id]?.data else { return nil }
+        let overlay = edits[id]?.overlay ?? []
+        lastBoardRevision += 1
+        let revision = lastBoardRevision
+        return Task {
+            let board = await Task.detached(priority: .userInitiated) {
+                BoardIndex(EditOverlay.apply(overlay, to: data))
+            }.value
+            guard let shown = states[id]?.boardRevision, revision > shown else { return }
+            states[id]?.board = board
+            states[id]?.boardRevision = revision
+        }
     }
 
     // MARK: - Detail
 
     func detail(_ issueID: String, project id: UUID) async throws -> IssueDetail? {
         let state = state(of: id)
-        guard let env, let snapshot = state.snapshot, let board = state.board else { return nil }
+        guard let env, let snapshot = state.snapshot, let data = state.data else { return nil }
         return try await BeadsReader(dolt: DoltClient(env: env))
-            .detail(issueID: issueID, snapshot: snapshot, tables: board.data.tables)
+            .detail(issueID: issueID, snapshot: snapshot, tables: data.tables)
     }
 
     // MARK: - Persistence
 
     /// Applies a change and writes projects.json only if something actually changed.
-    private func update(_ id: UUID, _ change: (inout Project) -> Void) {
+    func update(_ id: UUID, _ change: (inout Project) -> Void) {
         guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
         var copy = projects[i]
         change(&copy)

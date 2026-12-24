@@ -61,6 +61,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @SceneStorage("selectedProject") private var selectionRaw: String?
     @State private var showingAdd = false
+    @State private var dialogs = EditDialogs()
 
     private var selection: Binding<UUID?> {
         Binding(get: { selectionRaw.flatMap(UUID.init(uuidString:)) }, set: { selectionRaw = $0?.uuidString })
@@ -77,8 +78,11 @@ struct RootView: View {
                                 if let url = project.remote.webURL {
                                     Link("Open on \(project.remote.host)", destination: url)
                                 }
+                                Button("Name in beads…") { Task { await model.askName(for: project.id, asking: dialogs) } }
                                 Divider()
-                                Button("Remove", role: .destructive) { model.removeProject(project.id) }
+                                Button("Remove", role: .destructive) {
+                                    Task { await model.removeProject(project.id, asking: dialogs) }
+                                }
                             }
                     }
                 }
@@ -113,6 +117,10 @@ struct RootView: View {
         .sheet(isPresented: $showingAdd) {
             AddProjectSheet { selection.wrappedValue = $0 }
         }
+        .environment(dialogs)
+        .presenting(dialogs)
+        .onChange(of: model.projects.map(\.id)) { _, ids in dialogs.cancelAll(except: Set(ids)) }
+        .onDisappear { dialogs.cancelAll() }
         .onChange(of: model.focusRequest) {
             // Notification click: switch to its project; ProjectView then opens the issue.
             if let request = model.focusRequest, model.project(request.project) != nil {
