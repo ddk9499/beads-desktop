@@ -42,6 +42,8 @@ public struct EditQueue: Sendable {
     public mutating func dropAll(_ reason: ReadOnlyReason) {}
     /// A sync that started after these edits were saved has finished.
     public mutating func synced(_ ids: Set<UUID>) {}
+    /// Adds a notice that is not about a sent edit, e.g. "bd-12: Taken by alice."
+    public mutating func note(_ text: String) {}
     public mutating func dismissNotice(_ id: UUID) {}
 }
 
