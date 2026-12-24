@@ -148,7 +148,8 @@ The app asks before it takes work away from somebody else or closes something un
 
 - **The issue is `in_progress` under another name**, and the edit closes, releases, defers or reassigns it. See "The
   user's name" for whose work this protects.
-- **Closing with open blockers or open children.** The same goes for a custom status of category "done".
+- **Closing with open blockers or open children.** The same goes for a custom status of category "done". As in `bd`, a
+  child or blocker is open until its own status is `closed`; a custom "done" status is not enough.
 
 An issue that is only assigned to another name, without being in progress, closes without a question; `bd` allows that
 since 1.4.1.
@@ -162,6 +163,11 @@ on the fresh working copy:
 - every reason found, including which blockers and children, was in the dialog the user confirmed: it runs with
   `--force`;
 - anything else: the edit is dropped with an explanation.
+
+`--force` would also switch off checks the user could not have confirmed, because the board does not show what they are
+about: a blocking dependency on another project (`external:`), or a child the app leaves out (templates, ephemeral
+issues, rows it cannot read). Closing such an issue is never forced. If it would need `--force`, the edit is refused;
+otherwise the plain command runs and `bd` decides.
 
 Pinned issues and gates are never force-closed. If `bd` refuses for a reason the app did not foresee, the edit is
 dropped and `bd`'s reason is shown. One known case: since 1.4.0 `bd` does not claim or close an issue that waits for a

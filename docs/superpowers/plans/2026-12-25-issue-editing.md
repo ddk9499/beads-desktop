@@ -30,7 +30,7 @@ Task 1 adds every new type and signature as a compiling stub. After it, Tasks 2�
 |---|---|---|
 | 1 Contract | – | `E/*` stubs, `E/EditTypes.swift`, `App/IssueEditing.swift`, `Models`, `Projects`, `Environment` |
 | 2 Bundle | 1 | `scripts/fetch-bd.sh`, `scripts/embed-tool.sh` (replaces `embed-dolt.sh`), `scripts/build-release.sh`, `project.yml`, `.github/workflows/*`, `README.md` |
-| 3 Rules | 1 | `E/EditRules.swift`, `E/EditMessages.swift`, `T/EditRulesTests.swift` |
+| 3 Rules | 1 | `E/EditRules.swift`, `E/EditMessages.swift`, `T/EditRulesTests.swift`; after the review also `BeadsReader.swift`, `Models.swift`, `Board.swift`, `E/EditOverlay.swift` and their tests for hidden obstacles |
 | 4 Overlay | 1 | `E/EditOverlay.swift`, `T/EditOverlayTests.swift` |
 | 5 Queue | 1 | `E/EditQueue.swift`, `E/ActorName.swift`, `T/EditQueueTests.swift` |
 | 6 Tools | 1 | `E/BdClient.swift`, `E/WorkingCopy.swift`, `T/WorkingCopyTests.swift`, `T/EditingFixtures.swift`, `T/LoopbackSSH.swift` |
@@ -94,10 +94,12 @@ Task 1 adds every new type and signature as a compiling stub. After it, Tasks 2�
 - `canEdit`: status and assignee are false for a tool status; type is false for a system type; everything else is true.
 - `normalizedLabel`: trimmed; `nil` if empty or if it contains a comma, a newline or a control character.
 - "Closing" means status `closed` or a custom status of category `done`.
-- Reasons: `inProgressUnder(holder)` when the issue is `in_progress`, its assignee is not nil and not the actor, and the edit closes, sets `open`, sets `deferred` or changes the assignee. `openBlocker` for each `board.blockers(of:)` and `openChild` for each child that is neither `closed` nor in a `done` custom status, when closing.
-- `decide` returns `.refused` for: a field that `canEdit` forbids; a system type as the new type; a tool status as the new status; an invalid label; wanting `in_progress` on an issue assigned to another name ("Taken by alice"); closing an issue with `pinned == true`; closing a `gate` that has reasons (both would need `--force`, which is never used there). `.nothing` if the value is already there; for status that means the same status string.
+- Reasons: `inProgressUnder(holder)` when the issue is `in_progress`, its assignee is not nil and not the actor, and the edit closes, sets `open`, sets `deferred` or changes the assignee. `openBlocker` for each `board.blockers(of:)` and `openChild` for each child whose status is not `closed` (a custom `done` status counts as open, as in `bd`), when closing.
+- `decide` returns `.refused` for: a field that `canEdit` forbids; a system type as the new type; a tool status as the new status; an invalid label; wanting `in_progress` on an issue assigned to another name ("Taken by alice"); closing an issue with `pinned == true`; closing a `gate` that has reasons (both would need `--force`, which is never used there); closing an issue with a hidden obstacle (something `bd` checks but the board does not show) when the command would need `--force`; a new assignee that `ActorName.normalized` would change or refuse; removing a label that `normalizedLabel` would change (`bd` trims the value and would remove another label). `.nothing` if the value is already there; for status that means the same status string.
 - `isSatisfied` for `.status("in_progress")` also needs `assignee == actor`; other statuses compare the status only.
 - `check`, in this order: unsafe id → `.drop(.notAllowed)`; issue missing → `.gone`; `isSatisfied` → `.done`; conflict → `.changed`; then `decide` on the fresh board: `.refused(text)` → `.notAllowed(text)`, `.nothing` → `.done`, reasons not all in `edit.confirmed` → `.needsConfirmation(the new ones)`, otherwise `.run`. Conflict: priority and type compare themselves with `seen`; status and assignee edits compare both status and assignee (status is reported first); labels never conflict. `now` is `P0`, the raw status or type, or the name (`nobody` if none).
+- Hidden obstacle: a dependency of a blocking type (not parent-child) with `depends_on_external`, or a parent-child dependency on the issue from an id that is not in `issues`. `BeadsReader` passes the ids of issues with such an external dependency on in `BeadsData` (schemas without that column: none), `EditOverlay` keeps the field, and the board's columns do not change.
+- Label values are CSV to `bd`: a value that contains `"` is quoted (`a"b` → `--add-label="a""b"`), for adding and removing.
 - Commands, with `--force` appended only if there are reasons, and only to the ones marked F:
 
 | Edit | Steps |
@@ -108,7 +110,7 @@ Task 1 adds every new type and signature as a compiling stub. After it, Tasks 2�
 | → open | from in_progress with an assignee `unclaim <id>` F, without one `update <id> --status=open`; from deferred `undefer <id>`; from closed `reopen <id>`; else `update <id> --status=open` |
 | → in_progress | the steps to `open` if the status is not `open`, then `update <id> --claim` |
 | → deferred / closed | `defer <id>` / `close <id>` F |
-| → other | `update <id> --status=<s>` (F for category `done`) |
+| → other | `update <id> --status=<s>` (for category `done`: F only if there are open blockers or children, because `bd` does not refuse it for the holder) |
 
 - `wantedStatus(dropping:on:in:)`: `nil` for Blocked, for the card's own column, for tool statuses, and for Ready when the card is in Blocked and has open blockers. Otherwise ready → `open`, inProgress → `in_progress`, backlog → `deferred`, done → `closed`.
 - Texts (exact):
