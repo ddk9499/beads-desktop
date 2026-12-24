@@ -9,6 +9,9 @@ public struct EditNotice: Identifiable, Hashable, Sendable {
 /// Pending edits of one project and everything the UI shows about them. A value type without I/O: the app
 /// drives it and persists `waiting`.
 public struct EditQueue: Sendable {
+    private static let firstRetryDelay: TimeInterval = 30
+    private static let longestRetryDelay: TimeInterval = 600
+
     /// Not known to be on the remote; persisted.
     public private(set) var waiting: [PendingEdit]
     /// On the remote but not in the shown snapshot yet; memory only.
@@ -19,38 +22,140 @@ public struct EditQueue: Sendable {
     /// Last send error, until the next successful send.
     public private(set) var failure: String?
     public private(set) var nextAttempt: Date?
+    /// Failed sends in a row; sets the delay before the next one.
+    private var failureCount = 0
 
     public init(waiting: [PendingEdit] = []) { self.waiting = waiting }
 
     public var isSending: Bool { !inFlight.isEmpty }
     /// Edits to show on top of the snapshot, oldest first.
-    public var overlay: [IssueEdit] { [] }
-    public var pendingIssueIDs: Set<String> { [] }
+    public var overlay: [IssueEdit] { saved + waiting.map(\.edit) }
+    public var pendingIssueIDs: Set<String> { Set(waiting.map(\.edit.issueID)) }
 
-    public mutating func add(_ edit: IssueEdit) {}
+    public mutating func add(_ edit: IssueEdit) {
+        waiting.append(PendingEdit(edit: edit))
+        nextAttempt = nil
+    }
+
     /// Whether a send should start now.
-    public func isDue(now: Date) -> Bool { false }
+    public func isDue(now: Date) -> Bool {
+        !isSending && !waiting.isEmpty && nextAttempt.map { $0 <= now } != false
+    }
+
     /// Marks everything waiting as in flight and returns it; empty if a send is running.
-    public mutating func beginSend() -> [PendingEdit] { [] }
-    public mutating func willPush(_ ids: [UUID], commit: String) {}
-    public mutating func finish(_ report: SendReport, now: Date) {}
+    public mutating func beginSend() -> [PendingEdit] {
+        guard !isSending else { return [] }
+        inFlight = Set(waiting.map(\.edit.id))
+        return waiting
+    }
+
+    public mutating func willPush(_ ids: [UUID], commit: String) {
+        let pushed = Set(ids)
+        for index in waiting.indices where pushed.contains(waiting[index].edit.id) {
+            waiting[index].attemptedCommit = commit
+        }
+    }
+
+    public mutating func finish(_ report: SendReport, now: Date) {
+        // Only what this send was given: edits added meanwhile, or already dropped, have no say in it.
+        var left: [PendingEdit] = []
+        for pending in waiting {
+            switch inFlight.contains(pending.edit.id) ? report.outcomes[pending.edit.id] : nil {
+            case .saved: saved.append(pending.edit)
+            case .dropped(let reason): note(EditMessages.dropped(pending.edit, reason))
+            case nil: left.append(pending)
+            }
+        }
+        waiting = left
+        inFlight = []
+        switch report.stop {
+        case .retryLater(let message):
+            failureCount += 1
+            failure = message
+            let doubled = Self.firstRetryDelay * pow(2, Double(failureCount - 1))
+            nextAttempt = now + min(doubled, Self.longestRetryDelay)
+        case .readOnly(let reason):
+            dropAll(reason)
+        case nil:
+            clearFailure()
+        }
+    }
+
     /// The app came to the front or the user pressed Retry.
-    public mutating func retryNow() {}
+    public mutating func retryNow() { nextAttempt = nil }
+
     /// Drops everything that is not in flight (the user pressed Discard).
-    public mutating func discard() {}
+    public mutating func discard() {
+        waiting.removeAll { !inFlight.contains($0.edit.id) }
+        clearFailure()
+    }
+
     /// Drops everything with one notice listing the edits.
-    public mutating func dropAll(_ reason: ReadOnlyReason) {}
+    public mutating func dropAll(_ reason: ReadOnlyReason) {
+        if !waiting.isEmpty { note(EditMessages.droppedAll(waiting.map(\.edit), reason)) }
+        waiting = []
+        clearFailure()
+    }
+
     /// A sync that started after these edits were saved has finished.
-    public mutating func synced(_ ids: Set<UUID>) {}
+    public mutating func synced(_ ids: Set<UUID>) { saved.removeAll { ids.contains($0.id) } }
+
     /// Adds a notice that is not about a sent edit, e.g. "bd-12: Taken by alice."
-    public mutating func note(_ text: String) {}
-    public mutating func dismissNotice(_ id: UUID) {}
+    public mutating func note(_ text: String) { notices.append(EditNotice(text: text)) }
+
+    public mutating func dismissNotice(_ id: UUID) { notices.removeAll { $0.id == id } }
+
+    private mutating func clearFailure() {
+        failure = nil
+        failureCount = 0
+        nextAttempt = nil
+    }
 }
 
 /// `projects/<id>/pending-edits.json`.
 public struct PendingEditsStore: Sendable {
+    private static let version = 1
+
+    /// Read first, so that a file of another version is not judged by this version's shape.
+    private struct Header: Decodable { let version: Int }
+    private struct File: Codable { let version: Int; let edits: [PendingEdit] }
+
     let url: URL
     public init(projectDir: URL) { url = projectDir.appending(path: "pending-edits.json") }
-    public func load() -> [PendingEdit] { [] }
-    public func save(_ edits: [PendingEdit]) throws {}
+
+    /// A file this version can't read is set aside rather than overwritten by the next `save`.
+    public func load() -> [PendingEdit] {
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        do {
+            let data = try Data(contentsOf: url)
+            let decoder = JSONDecoder()
+            if try decoder.decode(Header.self, from: data).version == Self.version {
+                return try decoder.decode(File.self, from: data).edits
+            }
+        } catch {
+            // Damaged: set aside below, like a file of another version.
+        }
+        let aside = url.deletingLastPathComponent().appending(path: "pending-edits.unreadable.json")
+        // rename(2) replaces an older file in one step.
+        rename(url.path, aside.path)
+        return []
+    }
+
+    public func save(_ edits: [PendingEdit]) throws {
+        let fm = FileManager.default
+        guard !edits.isEmpty else {
+            do { try fm.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
+            return
+        }
+        let data = try JSONEncoder().encode(File(version: Self.version, edits: edits))
+        // Written next to the target and renamed over it: atomic, and never readable by others, not even briefly.
+        let staging = url.appendingPathExtension("tmp")
+        try? fm.removeItem(at: staging)
+        guard fm.createFile(atPath: staging.path, contents: data, attributes: [.posixPermissions: 0o600]),
+              rename(staging.path, url.path) == 0 else {
+            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            try? fm.removeItem(at: staging)
+            throw error
+        }
+    }
 }
