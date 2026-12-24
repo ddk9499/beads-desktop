@@ -82,8 +82,9 @@ The bundled dolt is pinned (version + sha256) in `scripts/fetch-dolt.sh`.
 - **Automatically:** `.github/workflows/update-dolt.yml` runs on the 1st of each month (and via Actions → Update dolt →
   Run workflow, e.g. before a release). If the newest stable dolt release that is at least 7 days old is newer than the
   pinned one, it pins it, runs the tests and a Debug build on macOS, and opens a pull request `deps/dolt-<version>`
-  assigned to the repository owner. Merge it; users get it with the next app release. Release right away only for an
-  urgent dolt fix. Needs Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
+  assigned to the repository owner, closing the older ones it replaces. Merge it; users get it with the
+  next app release. Release right away only for an urgent dolt fix. Needs Settings → Actions → General → "Allow GitHub
+  Actions to create and approve pull requests".
 - **By hand:** `scripts/update-dolt.sh 2.8.0` (downloads, records the sha256, fetches), then `swift test`.
 
 ## Debug and Release are separate apps
