@@ -92,7 +92,6 @@ private struct NameDialog: View {
     let answer: (String?) -> Void
 
     var body: some View {
-        let valid = ActorName.normalized(name)
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Which name do you use here?").font(.headline)
@@ -113,7 +112,9 @@ private struct NameDialog: View {
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { answer(nil) }.keyboardShortcut(.cancelAction)
-                Button("Use This Name") { answer(valid) }
+                // Reads the name when it runs: for the Return key SwiftUI may keep the action of an earlier `body`,
+                // and a value captured there would be the name from before the user picked another.
+                Button("Use This Name") { if let valid { answer(valid) } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(valid == nil)
             }
@@ -121,6 +122,8 @@ private struct NameDialog: View {
         .padding(20)
         .frame(width: 380)
     }
+
+    private var valid: String? { ActorName.normalized(name) }
 
     private var choice: Binding<String?> {
         Binding(get: { choices.contains(name) ? name : nil }, set: { if let picked = $0 { name = picked } })
