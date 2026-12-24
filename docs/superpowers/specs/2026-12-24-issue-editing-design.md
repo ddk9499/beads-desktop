@@ -1,6 +1,6 @@
 # Editing issues from the app (stage 1: quick edits)
 
-Date: 2026-12-24. Status: draft, waiting for the owner's approval.
+Date: 2026-12-24, updated 2026-12-25 for `bd` 1.4.2 and `dolt` 2.8.4. Status: draft, waiting for the owner's approval.
 Builds on `docs/mvp-plan.md` and `docs/spike-dolt-data-ref.md`.
 
 Markers used below: **[owner]** = decided by the owner; **[call]** = the author's call, open to correction.
@@ -49,17 +49,26 @@ The author recommended A; the owner picked **B [owner]**.
 
 ## Which `bd` to bundle
 
-**`bd` 1.3.4** (darwin arm64), pinned by version and sha256 like `dolt` **[call]**.
+**`bd` 1.4.2 [owner]** (darwin arm64), pinned by version and sha256 like `dolt` (`beads_1.4.2_darwin_arm64.tar.gz`,
+`78456b1e8db1f77033b36237adcb77212c68882d57148eae7d530af0758e7673`). It works next to the bundled `dolt` 2.8.4.
 
-- beads databases carry a schema version. All 1.3.x releases use 66; 1.4.0–1.4.2 use 74.
-- The owner's installed `bd` is 1.3.1, and all projects in the owner's app are at 66. 1.3.4 is the newest release with
-  that schema, and 1.3.1 pulled from and pushed to a database written by 1.3.4 without problems.
-- 1.4.2 would be harmful today: cloning a schema 66 database with it upgraded the copy to 74 without asking, and
-  after a push `bd` 1.3.1 refused to work with that database ("schema version mismatch").
+- beads databases carry a schema version: `bd` 1.3.x uses 66, 1.4.0–1.4.2 use 74. The owner has moved to 1.4.2, and this
+  repository's own beads data is at 74. The app already reads both.
+- 1.4.0 fixed the merge bug that lost labels and comments with 1.3.x (see "What other `bd` users do to the app's
+  edits").
+- 1.4.x no longer upgrades an existing database without consent (`bd migrate schema` or `BD_ALLOW_MIGRATE=1`). In a test
+  it refused a schema 66 database and wrote nothing. The app never gives that consent.
 
-Consequence: a project whose schema is not 66 is read-only in the app, with the reason shown. When the owner moves
-their machines to 1.4.x, the app has to ship a newer `bd` in a new release. There is no automatic update for `bd` (unlike
-`dolt`): changing its schema decides which projects can be edited, so a person makes that change **[call]**.
+**A project is editable only if its schema is exactly the one the bundled `bd` writes.** The app asks for that number at
+launch: `bd version --json` reports it as `latest_schema_migration` (74).
+
+A project still at schema 66 is read-only in the app, and the app does not upgrade it. The upgrade is one-way, locks out
+older `bd`, and has an order when several machines share the project: back up, every machine pushes and pulls with its
+old `bd`, one machine migrates and pushes, the others pull. The read-only line links to beads' upgrading guide instead
+of suggesting a command.
+
+There is no automatic update for `bd` (unlike `dolt`): a new schema decides which projects can be edited, so a person
+makes that change **[call]**.
 
 ## What the user sees
 
@@ -135,23 +144,29 @@ nothing happens.
 
 ### When the app asks first
 
-The app asks before it takes work away from somebody or closes something unfinished. One dialog lists every reason:
+The app asks before it takes work away from somebody else or closes something unfinished. One dialog lists every reason:
 
 - **The issue is `in_progress` under another name**, and the edit closes, releases, defers or reassigns it. See "The
-  user's name" for how this tells agents from the user.
+  user's name" for whose work this protects.
 - **Closing with open blockers or open children.** The same goes for a custom status of category "done".
-- **Closing an issue assigned to another name**, in any status: `bd` refuses that too.
+
+An issue that is only assigned to another name, without being in progress, closes without a question; `bd` allows that
+since 1.4.1.
 
 Claiming an issue assigned to another name is refused, not confirmed: "Taken by alice". The user can reassign it first.
 
-**Forcing.** `bd` has one `--force` that switches off all of its checks at once. So the app works out the reasons again on
-the fresh working copy:
+**Forcing.** `bd` has one `--force` that switches off all of its checks at once. So the app works out the reasons again
+on the fresh working copy:
 
 - nothing there that `bd` would refuse: the command runs without `--force`;
-- every reason found, including which blockers and children, was in the dialog the user confirmed: it runs with `--force`;
+- every reason found, including which blockers and children, was in the dialog the user confirmed: it runs with
+  `--force`;
 - anything else: the edit is dropped with an explanation.
 
-Pinned issues and gates are never force-closed. If `bd` refuses for a reason the app did not foresee, the edit is dropped and `bd`'s reason is shown.
+Pinned issues and gates are never force-closed. If `bd` refuses for a reason the app did not foresee, the edit is
+dropped and `bd`'s reason is shown. One known case: since 1.4.0 `bd` does not claim or close an issue that waits for a
+capability of another project (an `external:` dependency). `bd` may print warnings before the reason, so the app must
+not simply show the first line.
 
 ### Pending, saved, failed
 
@@ -172,62 +187,73 @@ The user's own edits produce no notifications and no "changed" highlight.
 
 ### The user's name
 
-`bd` records who made each change. The app needs one name for all projects: Settings → "Your name in beads" **[call]**.
+`bd` records who made each change. The app writes under **the same name as the owner's terminal and agents [owner]**.
 
-- It is asked for on the first edit and should **differ from the name used in the terminal** **[call, needs the owner's
-  view]**. `bd` in a terminal uses `git user.name`, so the owner's agents already work under the owner's name. With the
-  same name in the app, taking a card away from an agent would raise no question, and an agent could take over a card the
-  owner has claimed, because `bd` would see its own name on it.
-- The field is prefilled with `<git user.name> (app)`, with a line explaining why. Any name is accepted.
-- The dialog says that the name becomes part of the project's history, visible to everyone who can read the repository.
-- It is not optional: without a name there is no editing.
+The app cannot simply look that name up. In a terminal `bd` takes `BEADS_ACTOR`, then git's `user.name` for that
+repository, then the macOS login. The app has no checkout, so it sees only a global git name, and that may be missing:
+on the owner's Mac the name is set only inside the repository. A wrong guess would quietly create a second name. So the
+name belongs to the project **[call]**:
+
+- The app has a candidate: the name last used in another project, or else git's global `user.name`. If the candidate
+  already occurs in this project's data (creator or assignee of some issue), the app uses it without asking.
+- Otherwise it asks once, on the first edit in that project: "Which name do you use here?", with the names found in the
+  project's data and a text field. The dialog says that the name is visible to everyone who can read the repository.
+- The macOS login is never used without asking. The name can be changed in the project's settings.
+
+What follows from sharing a name, accepted by the owner:
+
+- The app cannot tell the owner's agents from the owner. Closing, releasing or postponing a card that an own agent is
+  working on raises no question. Questions are only about other people's names.
+- An agent can claim a card the owner has already claimed in the app: `bd` sees its own name and agrees.
 
 ### Read-only projects
 
 If a project cannot be edited, its controls look like today's text, dragging does not start, and the inspector shows one
-line with the reason, for example: "Read-only: this project uses beads schema 74, this version of the app edits
-schema 66."
+line with the reason, for example: "Read-only: this project uses beads schema 66, the app edits schema 74. How to
+upgrade a project…", where the last part links to the guide.
 
 ## How edits are sent
 
-One serial queue per project; projects are independent. Each project has a hidden **working copy** (a beads workspace) at
-`projects/<id>/workspace/`, separate from the read snapshots. It is created on the first edit, can be deleted at any
+One serial queue per project; projects are independent. Each project has a hidden **working copy** (a beads workspace)
+at `projects/<id>/workspace/`, separate from the read snapshots. It is created on the first edit, can be deleted at any
 time, and never holds anything that exists nowhere else.
 
-**The app never merges.** It takes the remote's current state, re-applies the user's edits and pushes. Reason: when both
-sides had edited the same fields and commented, letting `bd` 1.3.1 and 1.3.4 merge on the app's side lost the agent's
-comment in every run (4 of 4), and later syncs did not bring it back. Taking a fresh copy and re-applying kept both comments (3 of 3).
+**The app never merges.** It takes the remote's current state, re-applies the user's edits and pushes. When two sides
+changed the same field, `bd`'s own merge keeps the later edit and only prints a notice. In a test an issue that an agent
+had closed went back to in progress that way. Re-applying lets the app see the conflict and tell the user.
 
 For all pending edits of a project:
 
-1. **Refresh** the working copy with the bundled `dolt`: fetch and hard-reset to the remote's `main`, or clone if there is
-   no copy. A copy that cannot be refreshed is deleted and cloned again.
-2. **Check** with `dolt`, before any `bd` command runs, that beads tables are real tables, not views (the reader's rule),
-   and that the schema version is the supported one. If not, stop: the project becomes read-only.
+1. **Refresh** the working copy with the bundled `dolt`: fetch and hard-reset to the remote's `main`, or clone if there
+   is no copy. A copy that cannot be refreshed is deleted and cloned again.
+2. **Check** with `dolt`, before any `bd` command runs, that beads tables are real tables, not views (the reader's
+   rule), and that the schema version is the supported one. beads' own views `ready_issues` and `blocked_issues` are
+   expected and do not fail the check. If it fails, stop: the project becomes read-only.
 3. **Apply** each edit in order:
    - read the issue from the copy; if it is gone, drop the edit and say so;
    - if it already has the wanted value, the edit is done;
-   - if a field the edit depends on differs from what the user saw, drop the edit and say so. Priority and type depend on
-     themselves; assignee and status changes depend on both status and assignee. Adding or removing a label depends on
-     nothing;
+   - if a field the edit depends on differs from what the user saw, drop the edit and say so. Priority and type depend
+     on themselves; assignee and status changes depend on both status and assignee. Adding or removing a label depends
+     on nothing;
    - check the reasons for confirmation again (see "Forcing");
-   - run the commands, then read the issue back. The result counts, not the exit code: `undefer` and `reopen` exit 0 even
-     when they did nothing. If the wanted value is not there, return the copy to its state before this edit and report
-     the reason.
-4. **Check the schema version again**, with `dolt`. `bd` may upgrade a database when it opens it. If the version changed,
-   delete the copy and stop. Nothing has been published at this point.
+   - run the commands, then read the issue back. The result counts, not the exit code: `undefer` and `reopen` exit 0
+     even when they did nothing. If the wanted value is not there, return the copy to its state before this edit and
+     report the reason.
+4. **Check the schema version again**, with `dolt`. `bd` 1.4.2 should not upgrade a database without consent; this is
+   the second safety net. If the version changed, delete the copy and stop. Nothing has been published at this point.
 5. **Push** with `dolt`. If it is rejected because someone else pushed, go back to step 1. After 3 rejections in a row,
    treat it as a remote error.
 6. **Sync** the project the normal way. The edits stop being "pending" with the first sync that starts after the push.
 
 **`bd` never uses the network.** `dolt` clones, fetches and pushes; `bd` only edits the local copy. Tested offline with
-1.3.4: a workspace made by a local `bd init`, its database replaced by a `dolt` clone, and the `project_id` in
-`metadata.json` set to the one stored in the database. `bd` 1.3.1 on the other side pulled the result without problems.
-So the database is checked before `bd` opens it, and a clone cannot upgrade the schema (cloning with `bd` itself can).
+`bd` 1.4.2 and `dolt` 2.8.4: a workspace made by a local `bd init`, its database replaced by a `dolt` clone, and the
+`project_id` in `metadata.json` set to the one stored in the database. Another `bd` 1.4.2 pulled the result without
+problems. So the database is checked before `bd` opens it, and a clone cannot upgrade the schema (`bd init --remote`
+still can, without asking).
 
 Edits made while a push is running go together into the next round. Several edits of one field are compared with each
-other in order, so P2 → P1 → P0 is not a conflict with itself. If a push times out but did arrive, step 3 finds the wanted
-values already there.
+other in order, so P2 → P1 → P0 is not a conflict with itself. If a push times out but did arrive, step 3 finds the
+wanted values already there.
 
 **Showing edits early.** Pending edits are applied to the last `BeadsData` before the `BoardIndex` is built, so columns,
 blockers, epic progress and filters all follow from the existing rules. New snapshots arriving meanwhile get the same
@@ -237,21 +263,23 @@ treatment.
 the new snapshot contains for the first time are applied to the old one. What is left is other people's changes; an edit
 that was dropped never shows up as a change.
 
-**Speed.** Local commands take about 0.3 s. In the spike a push to GitHub over SSH took about 12 s with a shared
-connection, which the app uses, and 23 s without.
+**Speed.** A local command takes about 0.4 s. Over SSH, `dolt` 2.8.4 cloned this repository's beads data in 6 s and
+fetched in 6 s, using the Mac's own ssh setup. In the spike a push to GitHub took about 12 s with a shared connection,
+which the app uses, and 23 s without.
 
 In the spike `bd` pushed; pushing with the bundled `dolt` over SSH has not been tried, only to a local git remote. **The
-plan's first task is to prove clone, fetch, reset and push over SSH** against a disposable private repository, with timings.
+plan's first task is to prove clone, fetch, reset and push over SSH the way the app connects** (project key, pinned host
+keys, shared connection), against a disposable private repository, with timings.
 
-**A label can disappear after it was saved.** If an agent with unsent changes pulls, and it had changed the same field of
-the same issue as somebody else, `bd` 1.3.x merges badly: labels and comments that others pushed in the meantime, on any
-issue, go missing on the remote. In tests labels came back when that same agent copy wrote again (3 of 3); if the copy is
-deleted first, they are gone. Without such a collision nothing was lost. This is a `bd` bug between any two `bd` users (seen with 1.3.1 and 1.3.4), and
-the app cannot prevent it. Fields such as priority are not lost this way; the later edit wins.
+### What other `bd` users do to the app's edits
 
-The app therefore remembers labels it added for 24 hours. If a later snapshot lacks one, it says so and offers **Add
-again**: "bd-12: the label auth is gone after someone else's push." It does not re-add on its own, because somebody may
-have removed the label on purpose **[call, needs the owner's view]**.
+An agent with unsent changes merges when it pulls. With `bd` 1.3.x such a merge could drop labels and comments that
+others had pushed. That is fixed since 1.4.0 (beads #7811): with 1.4.2 on both sides, labels survived in 6 of 6 runs and
+comments in 2 of 2, in the scenarios that lost them with 1.3.x. A `bd` 1.3.x with an embedded database, the usual setup,
+refuses schema 74, so it cannot bring the bug back to a project the app edits.
+
+What remains: if an agent changed the same field at about the same time, the later edit wins, and that can be the
+agent's. The next sync shows it as an ordinary change by someone else. Labels added on both sides are all kept.
 
 ## Constraints
 
@@ -260,28 +288,35 @@ have removed the label on purpose **[call, needs the owner's view]**.
 The database comes from an untrusted repository, and `bd` is a new program that opens it.
 
 - `bd` runs with a cleared environment, a private `HOME` inside the app's data folder, metrics off and `--sandbox` (no
-  automatic push). It must not read the user's own `bd` or git configuration, or run hooks.
-- Every `bd` command runs under `sandbox-exec` with no network and the same file limits as `dolt` reads today. Tested with
-  1.3.4.
+  automatic push). It must not read the user's own `bd` or git configuration, or run hooks. `BD_ALLOW_MIGRATE` and
+  `BD_ALLOW_REMOTE_MIGRATE` are never set. The user's name is passed with `--actor`.
+- Every `bd` command runs under `sandbox-exec` with no network and the same file limits as `dolt` reads today. Tested
+  with 1.4.2.
 - Only `dolt` clone, fetch and push get network access. They use the project's SSH key, pinned host keys and options
   exactly as existing `git` calls do.
 - The check before `bd` opens the copy also refuses SQL triggers and stored procedures, because writes could run them.
-  Databases made by `bd` 1.3.x have none.
+  Databases made by `bd` 1.4.2 have none.
 - No shell. Issue ids are validated with the reader's rule and must not start with `-`. Values are passed as
   `--flag=value`, so a value starting with `-` is not taken for a flag.
-- `bd init` makes a commit in the hidden workspace's own git repository. It must use a neutral author, not the Mac
-  user's name. That repository has no remote and is never pushed.
+- **Git author.** `dolt push` makes git commits on `refs/dolt/data` and on a small branch `__dolt_remote_info__` that
+  `bd` pushes maintain as well. Without a git identity they carry the macOS user's full name and the computer's name,
+  visible to everyone who can read the repository. The app sets `GIT_AUTHOR_*` and `GIT_COMMITTER_*` to a neutral
+  "BeadsDesktop" identity **[call]** for `dolt push`, and for the commit `bd init` makes in the hidden workspace's own
+  git repository (tested for `dolt push`). That repository has no remote and is never pushed.
 
 ### Bundle and build
 
 - `bd` goes to `Contents/Helpers/bd`, signed with the app's identity and hardened runtime like `dolt` (an ad-hoc signed
   copy with hardened runtime ran fine). Its MIT licence ships with it.
-- The app grows from about 118 MB to about 260 MB; the compressed download by about 48 MB.
-- CI and release builds fetch the pinned `bd` the way they fetch `dolt`. So does the weekly dolt update workflow: `dolt`
-  now writes too, so its pull requests must pass the offline write tests.
-- `bd` 1.3.4 cannot report its schema version. The supported number (66) is recorded next to the pinned version, and a
-  test creates a database with the bundled `bd` and compares.
-- README changes: no longer "read-only", the second bundled binary, how to update it, how editing works.
+- The app grows by about 145 MB, to roughly 265 MB; the compressed download by about 49 MB.
+- CI and release builds fetch the pinned `bd` the way they fetch `dolt`. So does the weekly dolt update workflow.
+- **Two Dolt engines write the same working copy:** `bd` 1.4.2 has Dolt 2.6.0 built in, the bundled `dolt` is 2.8.4 and
+  gets weekly updates. The two worked together in the tests. An offline test that alternates `dolt` and `bd` on one copy
+  (clone, edit, push, fetch and reset, edit, push) must pass before a `dolt` update is merged.
+- A test compares the schema the bundled `bd` reports with the database it creates, and checks that the app's reader
+  supports that schema.
+- README changes: no longer "read-only", the second bundled binary, how to update it, how editing works, which projects
+  can be edited and how to upgrade an older one.
 
 ### Compatibility
 
@@ -291,19 +326,21 @@ The database comes from an untrusted repository, and `bd` is a new program that 
 
 ## Verification
 
-- **Unit:** every cell of the drag table and every current/wanted status pair maps to the right commands; the confirmation
-  reasons; when `--force` is allowed; own and dropped edits produce no change notifications; what an edit depends on;
-  applying pending edits to `BeadsData`; queue behaviour (order, grouping, retry, restart from disk).
-- **Offline integration** (bundled `bd` + a local git remote, runs in CI): each action end to end; an agent changes the same
-  field first; an agent pushes between refresh and push; both sides comment and edit, and no comment is lost; a database at
-  another schema is refused and the remote ref does not move; `bd` refusing a command leaves earlier edits intact; a
-  label lost by an agent's merge is reported.
-- **Over SSH** (opt-in through environment variables, against a disposable private repository only): one edit end to end,
-  with timings. It must never write to a repository not named for this purpose.
+- **Unit:** every cell of the drag table and every current/wanted status pair maps to the right commands; the
+  confirmation reasons; when `--force` is allowed; own and dropped edits produce no change notifications; what an edit
+  depends on; when the app asks for the user's name and when it does not; applying pending edits to `BeadsData`; queue
+  behaviour (order, grouping, retry, restart from disk).
+- **Offline integration** (bundled `bd` + a local git remote, runs in CI): each action end to end; an agent changes the
+  same field first; an agent pushes between refresh and push; both sides comment and edit, and no comment is lost; the
+  app's labels survive an agent's merge with a conflict; a schema 66 database is refused and the remote ref does not
+  move; `bd` refusing a command leaves earlier edits intact; pushed git commits carry the neutral author.
+- **Over SSH** (opt-in through environment variables, against a disposable private repository only): one edit end to
+  end, with timings. It must never write to a repository not named for this purpose.
 - **By hand:** drag every column pair in the Debug app; quit during a push and relaunch; edit offline and reconnect.
 
 ## Left to the builder
 
 - Module and type names, file formats, how the drag and menus are built in SwiftUI, exact wording and icons.
-- How the working copy is returned to the state before a failed edit (each `bd` command makes one Dolt commit).
+- How the working copy is returned to the state before a failed edit. Each `bd` command makes one Dolt commit, and
+  `dolt reset --hard` to the commit before the edit worked in a test.
 - Whether network steps can also run under a file-limited sandbox, given ssh's shared connections.
