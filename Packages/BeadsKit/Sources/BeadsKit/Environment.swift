@@ -27,6 +27,8 @@ public struct AppPaths: Sendable {
     public var projectsDir: URL { root.appending(path: "projects", directoryHint: .isDirectory) }
     public var projectsFile: URL { root.appending(path: "projects.json") }
     public var doltRoot: URL { root.appending(path: "dolt-root", directoryHint: .isDirectory) }
+    /// Private home folder of `bd`, so it never sees the user's own bd, dolt or git settings.
+    public var bdHome: URL { root.appending(path: "bd-home", directoryHint: .isDirectory) }
     public var knownHostsFile: URL { root.appending(path: "known_hosts") }
 
     public func projectDir(_ id: UUID) -> URL {
@@ -37,6 +39,7 @@ public struct AppPaths: Sendable {
     public func prepare() throws {
         let fm = FileManager.default
         try fm.createDirectory(at: projectsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bdHome, withIntermediateDirectories: true)
         try fm.createDirectory(at: sshControlDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         // The control dir lives in /tmp: refuse to use it if someone else owns it.
         let attrs = try fm.attributesOfItem(atPath: sshControlDir.path)
@@ -147,8 +150,17 @@ public struct ToolEnvironment: Sendable {
         var env = baseEnvironment()
         env["DOLT_ROOT_PATH"] = paths.doltRoot.path
         env["DOLT_DISABLE_VERSION_CHECKS"] = "1"
+        // Otherwise every command starts a child for its usage events, even with metrics disabled, that outlives it.
+        env["DOLT_DISABLE_EVENT_FLUSH"] = "1"
         return env
     }
+
+    /// Author of every git commit that `dolt push` and `bd init` make. Without one they use the macOS user's full
+    /// name and the computer's name, which everyone who can read the repository would see.
+    static let neutralGitAuthor = [
+        "GIT_AUTHOR_NAME": "BeadsDesktop", "GIT_AUTHOR_EMAIL": "beadsdesktop@localhost",
+        "GIT_COMMITTER_NAME": "BeadsDesktop", "GIT_COMMITTER_EMAIL": "beadsdesktop@localhost",
+    ]
 
     func baseEnvironment() -> [String: String] {
         let inherited = ProcessInfo.processInfo.environment
