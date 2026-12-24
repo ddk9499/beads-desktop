@@ -59,9 +59,12 @@ struct AssigneeMenuItems: View {
         Button("Other…") { prompt.wrappedValue = .assignee }
     }
 
-    /// Names in use, without the user's own ("Me") and the entry for unassigned issues ("Nobody").
+    /// Names in use that the rules accept as they are, and the current one in any case. Without the user's own ("Me").
     private var otherNames: [String] {
-        board.assigneeOptions.filter { $0 != IssueFilter.unassigned && $0 != editing.actorName }
+        var names = Set(board.assigneeOptions.filter { ActorName.normalized($0) == $0 })
+        if let current = issue.assignee { names.insert(current) }
+        if let me = editing.actorName { names.remove(me) }
+        return names.sorted()
     }
 
     private func choice(_ title: String, _ name: String?) -> some View {
@@ -77,13 +80,18 @@ struct LabelMenuItems: View {
 
     var body: some View {
         let current = Set(board.labels[issue.id] ?? [])
-        ForEach(board.labelOptions, id: \.self) { label in
+        ForEach(options, id: \.self) { label in
             Toggle(label, isOn: Binding(
                 get: { current.contains(label) },
                 set: { editing.perform($0 ? .addLabel(label) : .removeLabel(label), issue) }))
         }
-        if !board.labelOptions.isEmpty { Divider() }
+        if !options.isEmpty { Divider() }
         Button("New label…") { prompt.wrappedValue = .label }
+    }
+
+    /// Labels in use, as `bd` would write them. Another tool may have stored one with stray spaces or a comma.
+    private var options: [String] {
+        Set(board.labelOptions.compactMap(EditRules.normalizedLabel)).sorted()
     }
 }
 
@@ -183,7 +191,7 @@ struct FieldMenu<Value: View, Items: View>: View {
     private var isActive: Bool { isHovered || isFocused }
 }
 
-/// Labels of an issue as chips; in an editable project with × on each, and "+" to add one.
+/// Labels of an issue as chips; in an editable project with × on each that can be removed, and "+" to add one.
 struct LabelsEditor: View {
     @Environment(\.issueEditing) private var editing
     let issue: Issue
@@ -193,7 +201,13 @@ struct LabelsEditor: View {
         let canEdit = editing.canEdit(.labels, of: issue)
         FlowLayout(spacing: 4) {
             ForEach(board.labels[issue.id] ?? [], id: \.self) { label in
-                if canEdit { removableChip(label) } else { LabelChip(text: label) }
+                if !canEdit {
+                    LabelChip(text: label)
+                } else if EditRules.normalizedLabel(label) == label {
+                    removableChip(label)
+                } else {
+                    LabelChip(text: label).help("This label can only be removed with bd")
+                }
             }
             if canEdit { addMenu }
         }
@@ -249,11 +263,11 @@ enum EditPrompt: Identifiable {
 
     var placeholder: String { self == .assignee ? "Name" : "Label" }
     var verb: String { self == .assignee ? "Assign" : "Add" }
-    /// Always shown under the field, and in red while the typed value breaks it.
+    /// Every reason to refuse a value. Always shown under the field, and in red while the typed value is refused.
     var rule: String {
         switch self {
-        case .assignee: "A name of up to 100 characters, as it is used in beads."
-        case .label: "A label can't be empty or contain a comma."
+        case .assignee: "A name can't be empty or too long, or contain line breaks or control characters."
+        case .label: "A label can't be empty, or contain commas, line breaks or control characters."
         }
     }
 
@@ -305,22 +319,25 @@ private struct EditPromptField: View {
     @State private var text = ""
 
     var body: some View {
-        let action = prompt.action(text)
+        let isValid = prompt.action(text) != nil
         VStack(alignment: .leading, spacing: 8) {
             Text(prompt.title(issue)).font(.headline)
             HStack {
                 TextField(prompt.placeholder, text: $text)
+                // Reads the text when it runs: for the Return key SwiftUI may keep the action of an earlier `body`, and
+                // a value captured there would be what was typed so far.
                 Button(prompt.verb) {
-                    guard let action else { return }
+                    guard let action = prompt.action(text) else { return }
                     dismiss()
                     editing.perform(action, issue)
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(action == nil)
+                .disabled(!isValid)
             }
             Text(prompt.rule)
                 .font(.caption)
-                .foregroundStyle(action == nil && !text.isEmpty ? Color.red : Color.secondary)
+                .foregroundStyle(isValid || text.isEmpty ? Color.secondary : Color.red)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(12)
         .frame(width: 300)

@@ -15,9 +15,8 @@ struct BoardView: View {
     /// The type of this board's dragged cards. Every board has its own, so nothing else can be dropped on it: not a card
     /// from another window, where the same id can be another project's issue, and nothing from other apps.
     @State private var cardType = UTType(tag: UUID().uuidString, tagClass: .filenameExtension, conformingTo: .data)
-    /// The card being dragged, from the start of the drag until it is dropped or cancelled.
-    @State private var draggedID: String?
-    @State private var pointedColumn: BoardColumn?
+    /// Set from the start of a drag until the card is dropped or the drag is cancelled.
+    @State private var drag: CardDrag?
 
     var body: some View {
         ScrollView(.horizontal) {
@@ -37,8 +36,8 @@ struct BoardView: View {
                     .onDrop(of: cardType.map { [$0] } ?? [], delegate: ColumnDropDelegate(
                         accepts: { change(on: entry.column) != nil },
                         pointed: { isPointed in
-                            if isPointed { pointedColumn = entry.column }
-                            else if pointedColumn == entry.column { pointedColumn = nil }
+                            if isPointed { drag?.column = entry.column }
+                            else if drag?.column == entry.column { drag?.column = nil }
                         },
                         drop: { drop(on: entry.column) }))
                 }
@@ -48,7 +47,7 @@ struct BoardView: View {
                                                  operationsOutsideApp: .init(allowCopy: false)))
             // The only news of a drag that was cancelled or dropped somewhere else.
             .onDragSessionUpdated { session in
-                if case .ended = session.phase { draggedID = nil }
+                if case .ended = session.phase { drag = nil }
             }
         }
         .toolbar {
@@ -71,7 +70,7 @@ struct BoardView: View {
                 BoardColumn.allCases.contains { EditRules.wantedStatus(dropping: issue, on: $0, in: board) != nil }
             },
             start: { issue in
-                draggedID = issue.id
+                drag = CardDrag(issueID: issue.id)
                 let provider = NSItemProvider()
                 provider.registerDataRepresentation(for: cardType, visibility: .ownProcess) { completion in
                     completion(Data(issue.id.utf8), nil)
@@ -83,20 +82,20 @@ struct BoardView: View {
 
     /// What dropping the dragged card on the column does, or `nil` if the column doesn't accept it.
     private func change(on column: BoardColumn) -> (issue: Issue, status: String)? {
-        guard editing.isEditable, let issue = draggedID.flatMap({ board.issuesByID[$0] }),
+        guard editing.isEditable, let issue = drag.flatMap({ board.issuesByID[$0.issueID] }),
               let status = EditRules.wantedStatus(dropping: issue, on: column, in: board) else { return nil }
         return (issue, status)
     }
 
     private func drop(on column: BoardColumn) {
         guard let (issue, status) = change(on: column) else { return }
-        draggedID = nil
+        drag = nil
         editing.perform(.status(status), issue)
     }
 
     @ViewBuilder private func dropHighlight(_ column: BoardColumn) -> some View {
         if change(on: column) != nil {
-            let isPointed = pointedColumn == column
+            let isPointed = drag?.column == column
             RoundedRectangle(cornerRadius: 10)
                 .strokeBorder(Color.accentColor.opacity(isPointed ? 1 : 0.45), lineWidth: isPointed ? 3 : 1.5)
                 .allowsHitTesting(false)
@@ -141,6 +140,13 @@ struct BoardView: View {
             return Entry(column: column, issues: sorted, hidden: hidden)
         }
     }
+}
+
+/// A card on its way to another column.
+private struct CardDrag {
+    let issueID: String
+    /// The column under the pointer.
+    var column: BoardColumn?
 }
 
 /// Lets the cards of a column be picked up.

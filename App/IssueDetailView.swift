@@ -83,12 +83,17 @@ struct IssueDetailView: View {
     /// Why the project can't be edited. An empty reason (still finding out) shows nothing.
     @ViewBuilder private var readOnlyNote: some View {
         if let text = editing.readOnlyText, !text.isEmpty {
-            VStack(alignment: .leading, spacing: 2) {
-                Label(text, systemImage: "lock").foregroundStyle(.secondary).textSelection(.enabled)
-                if let help = editing.readOnlyHelp { Link("How to upgrade a project…", destination: help) }
-            }
-            .font(.caption)
+            Label { Text(withHelp(text)).textSelection(.enabled) } icon: { Image(systemName: "lock") }
+                .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    /// The reason, followed by the link to the guide if there is one.
+    private func withHelp(_ reason: String) -> AttributedString {
+        guard let help = editing.readOnlyHelp else { return AttributedString(reason) }
+        var link = AttributedString("How to upgrade a project…")
+        link.link = help
+        return AttributedString(reason + " ") + link
     }
 
     private var fields: some View {
