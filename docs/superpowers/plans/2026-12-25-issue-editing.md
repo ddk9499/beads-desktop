@@ -256,8 +256,8 @@ Task 1 adds every new type and signature as a compiling stub. After it, Tasks 2�
 - Produces: `EditSender.send(_:project:willPush:)`. An internal initialiser takes a `DoltRemote` provider, so tests can use `git+file://`.
 
 **Decisions**
-- One round: `refresh`, `inspect`, then edits whose `attemptedCommit` the remote contains are `.saved` and skipped; apply the rest in order; if HEAD moved, `inspect` again, `willPush`, `push`. Outcomes of a round count only if its push succeeded or was not needed (HEAD did not move). `.rejected` → a new round from the start, at most 3 rounds, then `.retryLater("Others keep changing this project. Will try again.")`.
-- If a step fails with `BdError.failed`, the copy is reset and one harmless `bd` read runs on it; if that fails too, `bd` or the copy is broken, not the edit: delete the copy, `.retryLater`.
+- One round: `refresh`, then edits whose `attemptedCommit` the remote contains are `.saved` and skipped (before `inspect`, so they count even if the project became read-only), then `inspect`; apply the rest in order; if HEAD moved, `inspect` again, `willPush`, `push`. Outcomes of a round count only if its push succeeded or was not needed (HEAD did not move). `.rejected` → a new round from the start, at most 3 rounds, then `.retryLater("Others keep changing this project. Will try again.")`.
+- If a step fails with `BdError.failed`, the copy is reset and one harmless `bd` read runs on it (`bd info`, because `bd show` also succeeds with a wrong project id); if that fails too, `bd` or the copy is broken, not the edit: delete the copy, `.retryLater`.
 - As soon as any step ran, `inspect` runs before any outcome of the round counts, even if HEAD did not move: a value that is in the table but not committed is not saved.
 - An edit is judged by reading the data back, not by the exit code. If it is not satisfied afterwards: `reset(to:)` the commit before this edit, then `.refusedByBd(message)` if a step failed, else `.notWritten`. Steps after a failed one are not run.
 - If the second `inspect` fails: delete the copy, `stop = .readOnly`, nothing pushed.
