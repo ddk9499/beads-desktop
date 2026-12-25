@@ -33,8 +33,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private(set) var authorizationError: String?
 
     #if DEBUG
-    /// Debug-only: with `-debugNoNotifications YES` macOS is never asked for permission and nothing is posted, so a
-    /// scripted copy with its own bundle id shows no system prompt.
+    /// Debug-only: with `-debugNoNotifications YES` nothing is posted and macOS is not asked for permission on its own,
+    /// so a scripted copy with its own bundle id shows no system prompt. "Allow Notifications…" in Settings still asks.
     private var isMuted: Bool { UserDefaults.standard.bool(forKey: "debugNoNotifications") }
     #endif
 

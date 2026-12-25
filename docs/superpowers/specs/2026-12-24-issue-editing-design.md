@@ -1,6 +1,7 @@
 # Editing issues from the app (stage 1: quick edits)
 
-Date: 2026-12-24, updated 2026-12-25 for `bd` 1.4.2 and `dolt` 2.8.4. Status: draft, waiting for the owner's approval.
+Date: 2026-12-24, updated 2026-12-25 for `bd` 1.4.2 and `dolt` 2.8.4. Status: approved by the owner on 2026-12-25 and
+implemented.
 Builds on `docs/mvp-plan.md` and `docs/spike-dolt-data-ref.md`.
 
 Markers used below: **[owner]** = decided by the owner; **[call]** = the author's call, open to correction.
@@ -186,6 +187,9 @@ not simply show the first line.
 - **The project becomes read-only** while edits wait (the key has no write access, another schema, the bundled `bd` does
   not work, an app update supports a different schema): the edits are dropped, and a message lists them with the reason
   **[call]**. After "no write access" the project stays read-only until the app restarts.
+- **While another project is on screen**, the project's row in the sidebar has a mark if there are messages or edits
+  that could not be sent. Its help text says which, with the first line of the error. The mark goes away when the
+  messages are closed and sending works again.
 - **Quitting with pending edits** is allowed: they are saved on disk and sent after the next launch **[call]**.
 - **Removing a project with pending edits** asks first, because they would be lost.
 

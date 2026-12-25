@@ -32,9 +32,12 @@ dragged), and one of a system type (message, molecule, gate, event) keeps its ty
 
 **Sending.** An edit shows at once and is sent in the background; the card is marked "sending" until it is on the
 remote. If somebody changed the same field first, your change is not applied and a message says so. Offline or after a
-remote error, edits wait and are retried (also after a restart), with **Retry** and **Discard** in a banner. The SSH key
-needs write access to the repository. If a project becomes read-only while edits wait, they are dropped, and a message
-lists them with the reason.
+remote error, edits wait and are retried (also after a restart), with **Retry** and **Discard** in a banner. If a
+project becomes read-only while edits wait, they are dropped, and a message lists them with the reason.
+
+The SSH key needs write access to the repository. After a push was refused for lack of it, the project stays read-only
+("no write access"). Once the key has got access, restart the app. To use another key, remove the project and add it
+again.
 
 **Your name.** beads records who made each change, so use the same name as your terminal and agents. It is set per
 project: if a known name (the one used in another project, or your global git `user.name`) already occurs in the
@@ -136,7 +139,9 @@ must pass before a `dolt` update is merged.
 `bd` is pinned in `scripts/fetch-bd.sh` and is updated by hand only, never automatically:
 
 1. Change `BD_VERSION` and `BD_SHA256` (of `beads_<version>_darwin_arm64.tar.gz`; also in the line's comment).
-2. `scripts/fetch-bd.sh`, then `swift test`.
+2. `scripts/fetch-bd.sh`, then `swift test`. If `reportsTheSchemaItWrites` fails with "not in the allow-list", the new
+   `bd` creates SQL (a view, a default, a constraint) that the app would refuse in every project. Look at what is new
+   and what it does, then extend `StoredSQL.createdByBd`.
 3. Check the schema, `latest_schema_migration` in the output of the command below. It runs in an empty folder with a
    throwaway `HOME`, because `bd` writes settings there and looks for a beads workspace around the current folder. If
    the schema is new, the app will edit only projects at that schema: projects still on the old one become read-only
@@ -220,7 +225,7 @@ Data from the remote is untrusted:
   `git` and `dolt` clone, fetch and push reach the remote;
 - `bd` gets a cleared environment and a private `HOME`. Before it opens the working copy, all SQL that `bd` itself does
   not create is refused: views, triggers, procedures, events, generated columns, expression defaults, expression indexes
-  and CHECK constraints. Such a project is read-only;
+  and CHECK constraints, and also nonlocal tables (they live on another branch). Such a project is read-only;
 - SQL never interpolates unvalidated strings;
 - bead text is shown as inline markdown with http(s) links only (no HTML, images or other URL schemes);
 - github.com host keys are pinned (the user's known_hosts is not consulted for it; the 2023 RSA key is revoked);
@@ -242,6 +247,7 @@ Writes a PNG of the main window and quits; no screen-recording permission needed
 
 To try the app without touching your own data, build it with its own bundle id
 (`xcodebuild … PRODUCT_BUNDLE_IDENTIFIER=local.beads-write-test.app`) and start it with
-`open --env CFFIXED_USER_HOME=<empty folder> <app> --args -debugNoNotifications YES`: its data goes to that folder, and
-macOS is not asked for permission to show notifications. The preferences are not redirected: they go to a domain named
-like the bundle id (`defaults delete local.beads-write-test.app` removes them).
+`open --env CFFIXED_USER_HOME=<empty folder> <app> --args -debugNoNotifications YES`: its data goes to that folder, it
+posts no notifications, and it does not ask macOS for permission on its own (**Allow Notifications…** in Settings still
+does). The preferences are not redirected: they go to a domain named like the bundle id
+(`defaults delete local.beads-write-test.app` removes them).
