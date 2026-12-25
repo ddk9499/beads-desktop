@@ -23,3 +23,12 @@ esac
 LICENSES_DIR="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Licenses"
 mkdir -p "$LICENSES_DIR"
 install -m 0644 "${SRCROOT}/Vendor/$NAME/$LICENSE" "$LICENSES_DIR/$NAME-$LICENSE.txt"
+if [ "$NAME" = bd ]; then
+  # Unlike dolt, bd comes without the licences of its libraries.
+  LIBRARIES="${SRCROOT}/Resources/Licenses/bd-libraries-LICENSES.txt"
+  VERSION="$(sed -n 's/^BD_VERSION="\(.*\)"/\1/p' "${SRCROOT}/scripts/fetch-bd.sh")"
+  if ! head -1 "$LIBRARIES" | grep -qF " bd $VERSION,"; then
+    echo "error: $LIBRARIES is not for bd $VERSION. Run scripts/collect-bd-licenses.sh" >&2; exit 1
+  fi
+  install -m 0644 "$LIBRARIES" "$LICENSES_DIR/"
+fi

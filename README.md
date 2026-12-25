@@ -142,7 +142,9 @@ must pass before a `dolt` update is merged.
 2. `scripts/fetch-bd.sh`, then `swift test`. If `reportsTheSchemaItWrites` fails with "not in the allow-list", the new
    `bd` creates SQL (a view, a default, a constraint) that the app would refuse in every project. Look at what is new
    and what it does, then extend `StoredSQL.createdByBd`.
-3. Check the schema, `latest_schema_migration` in the output of the command below. It runs in an empty folder with a
+3. `scripts/collect-bd-licenses.sh` (needs Go: `brew install go`), and commit `Resources/Licenses/`: the licences of the
+   libraries in `bd` ship with the app. The build fails if they are those of another version.
+4. Check the schema, `latest_schema_migration` in the output of the command below. It runs in an empty folder with a
    throwaway `HOME`, because `bd` writes settings there and looks for a beads workspace around the current folder. If
    the schema is new, the app will edit only projects at that schema: projects still on the old one become read-only
    for users until they upgrade them. Say so in the release notes, and extend `BeadsReader.testedSchemaVersions` if it

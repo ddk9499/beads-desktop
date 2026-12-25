@@ -49,9 +49,12 @@ targets:
         inputFiles:
           - $(SRCROOT)/Vendor/bd/bd
           - $(SRCROOT)/Vendor/bd/LICENSE
+          - $(SRCROOT)/Resources/Licenses/bd-libraries-LICENSES.txt
+          - $(SRCROOT)/scripts/fetch-bd.sh
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/bd
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/bd-LICENSE.txt
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/bd-libraries-LICENSES.txt
   AppModelTests:
     # Compiles the model itself instead of loading the app: the tests must never start the app, which would open the
     # user's projects. Notifier.swift and LiveServices.swift stay out, so the tests can't reach anything of the user.
