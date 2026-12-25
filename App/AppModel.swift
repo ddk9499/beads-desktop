@@ -163,13 +163,26 @@ final class AppModel {
 
     func addProject(address: String, keyPath: String?) async throws -> Project {
         let remote = try RemoteURL.parse(address)
-        if let existing = projects.first(where: { $0.remote == remote }) { return existing }
+        if let existing = projects.first(where: { $0.remote == remote }) {
+            changeKey(of: existing.id, to: keyPath)
+            return existing
+        }
         let project = Project(remote: remote, identity: SSHIdentity(privateKeyPath: keyPath))
         projects.append(project)
         edits[project.id] = EditQueue()
         try save()
         Task { await sync(project.id) }
         return project
+    }
+
+    /// Uses another SSH key from now on, and tries again what the old one may not have been allowed to do.
+    func changeKey(of id: UUID, to keyPath: String?) {
+        let identity = SSHIdentity(privateKeyPath: keyPath)
+        guard let project = project(id), project.identity != identity else { return }
+        update(id) { $0.identity = identity }
+        if lockedProjects[id] == .noWriteAccess { lockedProjects[id] = nil }
+        retryEdits(id)
+        startFreshSync(id)
     }
 
     /// Removes the project from the list now; its running sync and send are cancelled and awaited before its
@@ -239,6 +252,14 @@ final class AppModel {
         return task
     }
 
+    /// A sync that looks at the remote after this call. One that is already running may have looked before.
+    func startFreshSync(_ id: UUID) {
+        Task {
+            await syncTasks[id]?.value
+            if project(id) != nil { startSync(id) }
+        }
+    }
+
     private func performSync(_ id: UUID) async {
         guard let service, let project = project(id) else { return }
         // On the remote before this run looks at it, so whatever it finds contains them.
@@ -277,7 +298,8 @@ final class AppModel {
         } catch ProcessError.cancelled {
             return
         } catch {
-            guard self.project(id) != nil else { return }
+            // Removed meanwhile, or the error is the old key's and another sync follows.
+            guard self.project(id)?.identity == project.identity else { return }
             states[id, default: ProjectState()].error = "\(error)"
             scheduler.record(id, success: false, now: services.now())
         }

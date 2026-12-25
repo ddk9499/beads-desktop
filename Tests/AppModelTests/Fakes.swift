@@ -43,6 +43,10 @@ final class FakeRemote {
     var syncProblem: (any Error)?
     /// Stops every send before it does anything.
     var sendStop: SendStop?
+    /// Keys (`nil` = the default one) that may read but not write.
+    var readOnlyKeys: Set<String?> = []
+    /// Keys that may not even read.
+    var refusedKeys: Set<String?> = []
 
     private let paths: AppPaths
     private var version = 1
@@ -74,6 +78,7 @@ extension FakeRemote: ProjectSyncing {
         await syncGate?.pass()
         events.append(.syncEnded)
         if let syncProblem { throw syncProblem }
+        if refusedKeys.contains(project.identity.privateKeyPath) { throw RemoteError.repositoryNotFound }
         if found.commit == project.lastCommit, snapshots[found.commit] != nil { return .unchanged(commit: found.commit) }
         snapshots[found.commit] = found
         try? FileManager.default.createDirectory(at: paths.projectDir(project.id), withIntermediateDirectories: false)
@@ -94,9 +99,12 @@ extension FakeRemote: EditSending {
               willPush: @Sendable ([UUID], String) async -> Void) async -> SendReport {
         events.append(.sendBegan(edits: edits.count))
         await sendGate?.pass()
-        if let sendStop {
+        let key = project.identity.privateKeyPath
+        let problem: SendStop? = refusedKeys.contains(key) ? .retryLater("Repository not found")
+            : readOnlyKeys.contains(key) ? .readOnly(.noWriteAccess) : nil
+        if let stop = sendStop ?? problem {
             events.append(.sendEnded)
-            return SendReport(stop: sendStop)
+            return SendReport(stop: stop)
         }
 
         var report = SendReport()

@@ -102,6 +102,8 @@ final class TestApp {
         FileManager.default.fileExists(atPath: projectFolder.appending(path: "pending-edits.json").path)
     }
 
+    var isEditable: Bool { model.editing(id, asking: dialogs).isEditable }
+
     /// The issue as the board shows it.
     func shown(_ issue: String) -> Issue? { model.state(of: id).board?.issuesByID[issue] }
 

@@ -36,8 +36,8 @@ remote error, edits wait and are retried (also after a restart), with **Retry** 
 project becomes read-only while edits wait, they are dropped, and a message lists them with the reason.
 
 The SSH key needs write access to the repository. After a push was refused for lack of it, the project stays read-only
-("no write access"). Once the key has got access, restart the app. To use another key, remove the project and add it
-again.
+("no write access"). Once the key has got access, restart the app. To use another key, right-click the project in the
+sidebar and choose "SSH key…", or add the repository again with that key.
 
 **Your name.** beads records who made each change, so use the same name as your terminal and agents. It is set per
 project: if a known name (the one used in another project, or your global git `user.name`) already occurs in the

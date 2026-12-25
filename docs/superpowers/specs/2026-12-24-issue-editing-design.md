@@ -186,7 +186,8 @@ not simply show the first line.
   mode. A banner offers **Retry** and **Discard**.
 - **The project becomes read-only** while edits wait (the key has no write access, another schema, the bundled `bd` does
   not work, an app update supports a different schema): the edits are dropped, and a message lists them with the reason
-  **[call]**. After "no write access" the project stays read-only until the app restarts.
+  **[call]**. After "no write access" the project stays read-only until the app restarts or the project
+  gets another SSH key.
 - **While another project is on screen**, the project's row in the sidebar has a mark if there are messages or edits
   that could not be sent. Its help text says which, with the first line of the error. The mark goes away when the
   messages are closed and sending works again.

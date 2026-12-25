@@ -1,23 +1,46 @@
 import BeadsKit
 import SwiftUI
 
-/// Add a repository: address → key → check (account + beads data) → add.
-struct AddProjectSheet: View {
+/// Adds a repository (address → key → check of account and beads data → add) or changes the key of one in the list.
+struct ProjectSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    let onAdded: (UUID) -> Void
+    /// The project whose key changes; `nil` = add one.
+    private let project: Project?
+    private let onDone: (UUID) -> Void
 
-    @State private var address = ""
+    @State private var address: String
     @State private var keyPath: String?
     @State private var check: AppModel.AccessCheck?
     @State private var checking = false
     @State private var error: String?
     @State private var keys: [URL] = []
 
+    /// - Parameter onDone: gets the project that was added, or found in the list.
+    init(changingKeyOf project: Project? = nil, onDone: @escaping (UUID) -> Void = { _ in }) {
+        self.project = project
+        self.onDone = onDone
+        _address = State(initialValue: project?.remote.gitURL ?? "")
+        _keyPath = State(initialValue: project?.identity.privateKeyPath)
+    }
+
     private var parsed: Result<RemoteURL, RemoteURL.ParseError>? {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         do { return .success(try RemoteURL.parse(trimmed)) } catch { return .failure(error) }
+    }
+
+    /// Whether the repository is in the list with another key than the picked one.
+    private var changesKey: Bool {
+        let existing = project ?? model.projects.first { $0.remote == parsedRemote }
+        return existing.map { $0.identity.privateKeyPath != keyPath } ?? false
+    }
+
+    /// The project's key is offered even if it is no longer among the user's.
+    private var keyPaths: [String] {
+        let paths = keys.map(\.path)
+        guard let current = project?.identity.privateKeyPath, !paths.contains(current) else { return paths }
+        return paths + [current]
     }
 
     private var hasData: Bool {
@@ -29,24 +52,20 @@ struct AddProjectSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             Form {
                 Section {
-                    TextField("Repository", text: $address, prompt: Text("git@github.com:owner/repo.git"))
-                        .onSubmit { Task { await runCheck() } }
-                    switch parsed {
-                    case let .success(remote):
-                        Text(remote.gitURL).font(.caption.monospaced()).foregroundStyle(.secondary)
-                    case let .failure(err):
-                        Text(err.description).font(.caption).foregroundStyle(.red)
-                    case nil:
-                        Text("SSH or HTTPS address, or owner/repo for GitHub").font(.caption).foregroundStyle(.secondary)
+                    if let project {
+                        LabeledContent("Repository") { Text(project.remote.gitURL).textSelection(.enabled) }
+                    } else {
+                        addressField
                     }
                 }
                 Section {
                     Picker("SSH key", selection: $keyPath) {
                         Text("Default (~/.ssh/config, agent)").tag(String?.none)
-                        ForEach(keys, id: \.path) { Text($0.lastPathComponent).tag(Optional($0.path)) }
+                        ForEach(keyPaths, id: \.self) { Text(($0 as NSString).lastPathComponent).tag(Optional($0)) }
                     }
                 } footer: {
-                    Text("With several GitHub accounts on this Mac, pick the key of the account that can see the repository.")
+                    Text("With several GitHub accounts on this Mac, pick the key of the account that can see the repository. "
+                        + "Editing issues needs write access.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Access") {
@@ -75,10 +94,25 @@ struct AddProjectSheet: View {
         .toolbar {
             ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
             ToolbarItem(placement: .confirmationAction) {
-                Button("Add") { add() }
-                    .disabled(parsedRemote == nil || checking || (check != nil && !hasData))
-                    .help(check == nil ? "Adds without checking; you can also check access first" : "")
+                Button(changesKey || project != nil ? "Change Key" : "Add") { finish() }
+                    .disabled(parsedRemote == nil || checking || (check != nil && !hasData) || (project != nil && !changesKey))
+                    .help(check == nil ? "Doesn't check the access; you can do that first" : "")
             }
+        }
+    }
+
+    @ViewBuilder private var addressField: some View {
+        TextField("Repository", text: $address, prompt: Text("git@github.com:owner/repo.git"))
+            .onSubmit { Task { await runCheck() } }
+        switch parsed {
+        case .success where changesKey:
+            Text("This repository is already in the list, with another SSH key.").font(.caption).foregroundStyle(.secondary)
+        case let .success(remote):
+            Text(remote.gitURL).font(.caption.monospaced()).foregroundStyle(.secondary)
+        case let .failure(err):
+            Text(err.description).font(.caption).foregroundStyle(.red)
+        case nil:
+            Text("SSH or HTTPS address, or owner/repo for GitHub").font(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -92,15 +126,25 @@ struct AddProjectSheet: View {
         checking = true
         defer { checking = false }
         error = nil
-        do { check = try await model.checkAccess(address: address, keyPath: keyPath) }
-        catch { self.error = "\(error)" }
+        let (address, keyPath) = (address, keyPath)
+        do {
+            let result = try await model.checkAccess(address: address, keyPath: keyPath)
+            // It says nothing about what was picked meanwhile.
+            if (address, keyPath) == (self.address, self.keyPath) { check = result }
+        } catch { self.error = "\(error)" }
     }
 
-    private func add() {
+    private func finish() {
+        if let project {
+            model.changeKey(of: project.id, to: keyPath)
+            onDone(project.id)
+            dismiss()
+            return
+        }
         Task {
             do {
                 let project = try await model.addProject(address: address, keyPath: keyPath)
-                onAdded(project.id)
+                onDone(project.id)
                 dismiss()
             } catch { self.error = "\(error)" }
         }

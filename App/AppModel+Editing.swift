@@ -256,12 +256,8 @@ extension AppModel {
 
     func discardEdits(_ id: UUID) {
         changeEdits(id) { $0.discard() }
-        // A push that looked failed may have arrived: show what is really on the remote. A sync that is already running
-        // may have looked before that, so it does not count.
-        Task {
-            await syncTasks[id]?.value
-            if edits[id] != nil { startSync(id) }
-        }
+        // A push that looked failed may have arrived: show what is really on the remote.
+        startFreshSync(id)
     }
 
     /// Removes a project; asks first if edits would be lost.
@@ -297,12 +293,15 @@ extension AppModel {
                 await self.changeEdits(id) { $0.willPush(ids, commit: commit) }
             }
             sendTasks[id] = nil
-            finishSend(report, of: id)
+            finishSend(report, of: id, sentWith: project.identity)
         }
     }
 
-    private func finishSend(_ report: SendReport, of id: UUID) {
+    private func finishSend(_ report: SendReport, of id: UUID, sentWith identity: SSHIdentity) {
         guard edits[id] != nil else { return } // removed meanwhile
+        var report = report
+        // What stopped it may be the old key's fault. Without a reason to stop, the rest is sent again at once.
+        if project(id)?.identity != identity { report.stop = nil }
         changeEdits(id) { $0.finish(report, now: services.now()) }
         var needsSync = !report.outcomes.isEmpty
         if case let .readOnly(reason) = report.stop {
