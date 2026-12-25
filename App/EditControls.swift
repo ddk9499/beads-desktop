@@ -323,8 +323,8 @@ private struct EditPromptField: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(prompt.title(issue)).font(.headline)
             HStack {
-                // Not a default button: in a popover SwiftUI ignores it as soon as the window has a split view and a
-                // search field, and Return would do nothing.
+                // Its own `onSubmit` for the Return key: inside a `searchable` view a text field without one submits the
+                // search, and a default button never hears of it.
                 TextField(prompt.placeholder, text: $text).onSubmit(submit)
                 Button(prompt.verb, action: submit)
                     .buttonStyle(.borderedProminent)
