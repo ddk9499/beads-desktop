@@ -9,9 +9,9 @@ private enum Fixture {
                          CustomStatus(name: "icebox", category: nil)]
 
     static func issue(_ status: String = "open", assignee: String? = nil, id: String = Fixture.id, priority: Int = 2,
-                      type: String = "task", pinned: Bool = false) -> BeadsKit.Issue {
+                      type: String = "task", pinned: Bool = false, createdBy: String? = nil) -> BeadsKit.Issue {
         BeadsKit.Issue(id: id, title: id, status: status, priority: priority, issueType: type, assignee: assignee,
-                       pinned: pinned)
+                       createdBy: createdBy, pinned: pinned)
     }
 
     static func dep(_ from: String, _ to: String, _ type: String) -> Dependency {
@@ -76,6 +76,24 @@ private enum Fixture {
                       Fixture.issue(id: "c", type: "alpha"), Fixture.issue(id: "d", type: "bug")]
         #expect(EditRules.typeOptions(Fixture.board(Fixture.issue(), others: others))
             == ["task", "bug", "feature", "chore", "epic", "decision", "spike", "story", "milestone", "alpha", "zeta"])
+    }
+
+    @Test func assigneeOptionsAreEveryoneElseInUse() {
+        let others = [Fixture.issue(assignee: "carol", id: "a", createdBy: "bot"),
+                      Fixture.issue(assignee: "me", id: "b", createdBy: "carol"),
+                      // Can't be assigned as it is.
+                      Fixture.issue(id: "c", createdBy: " dan ")]
+        let board = Fixture.board(Fixture.issue(), others: others)
+        #expect(EditRules.assigneeOptions(board, for: Fixture.issue(), me: "me") == ["bot", "carol"])
+        #expect(EditRules.assigneeOptions(board, for: Fixture.issue(), me: nil) == ["bot", "carol", "me"])
+    }
+
+    /// Otherwise the menu would show no checkmark.
+    @Test func assigneeOptionsKeepTheCurrentOne() {
+        let issue = Fixture.issue(assignee: " dan ", createdBy: "ann")
+        #expect(EditRules.assigneeOptions(Fixture.board(issue), for: issue, me: "me") == [" dan ", "ann"])
+        let mine = Fixture.issue(assignee: "me")
+        #expect(EditRules.assigneeOptions(Fixture.board(mine), for: mine, me: "me") == [])
     }
 
     @Test(arguments: ["hooked", "pinned"])

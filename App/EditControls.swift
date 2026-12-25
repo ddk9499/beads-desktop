@@ -51,20 +51,13 @@ struct AssigneeMenuItems: View {
     var body: some View {
         if let me = editing.actorName { choice("Me", me) }
         choice("Nobody", nil)
-        if !otherNames.isEmpty {
+        let others = EditRules.assigneeOptions(board, for: issue, me: editing.actorName)
+        if !others.isEmpty {
             Divider()
-            ForEach(otherNames, id: \.self) { choice($0, $0) }
+            ForEach(others, id: \.self) { choice($0, $0) }
         }
         Divider()
         Button("Other…") { prompt.wrappedValue = .assignee }
-    }
-
-    /// Names in use that the rules accept as they are, and the current one in any case. Without the user's own ("Me").
-    private var otherNames: [String] {
-        var names = Set(board.assigneeOptions.filter { ActorName.normalized($0) == $0 })
-        if let current = issue.assignee { names.insert(current) }
-        if let me = editing.actorName { names.remove(me) }
-        return names.sorted()
     }
 
     private func choice(_ title: String, _ name: String?) -> some View {

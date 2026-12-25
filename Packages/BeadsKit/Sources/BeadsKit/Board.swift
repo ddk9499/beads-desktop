@@ -37,6 +37,8 @@ public struct BoardIndex: Sendable {
     public let labelOptions: [String]
     /// Sorted assignees, with `IssueFilter.unassigned` first when some issue has none.
     public let assigneeOptions: [String]
+    /// `ActorName.namesInUse`: creators and assignees.
+    let people: Set<String>
 
     public init(_ data: BeadsData) {
         self.data = data
@@ -62,6 +64,7 @@ public struct BoardIndex: Sendable {
         let keys = Set(data.issues.map(IssueFilter.assigneeKey))
         let named = keys.subtracting([IssueFilter.unassigned]).sorted()
         assigneeOptions = keys.contains(IssueFilter.unassigned) ? [IssueFilter.unassigned] + named : named
+        people = Set(ActorName.namesInUse(data))
     }
 
     // MARK: - Queries

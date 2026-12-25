@@ -95,7 +95,7 @@ until hovered **[call]**.
   and assignee read-only (no dragging either). Its priority, type and labels stay editable **[call]**.
 - **Type:** the nine core types (task, bug, feature, chore, epic, decision, spike, story, milestone) plus custom types
   already used in the project. System types (message, molecule, gate, event) are shown read-only.
-- **Assignee:** "Me" (once the app knows the user's name for this project), "Nobody", names already used in the project, "Other…" with a text field.
+- **Assignee:** "Me" (once the app knows the user's name for this project), "Nobody", names already used in the project (creators, too), "Other…" with a text field.
 - **Labels:** remove with ×; add from the project's labels or type a new one. Labels are trimmed and must not be empty
   or contain a comma (`bd` splits on commas).
 
