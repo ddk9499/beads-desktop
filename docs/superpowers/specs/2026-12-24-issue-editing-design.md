@@ -69,7 +69,8 @@ old `bd`, one machine migrates and pushes, the others pull. The read-only line l
 of suggesting a command.
 
 There is no automatic update for `bd` (unlike `dolt`): a new schema decides which projects can be edited, so a person
-makes that change **[call]**.
+makes that change **[call]**. (Since 2026-12-25 a workflow prepares the pull request:
+`2026-12-25-tool-updates-design.md`.)
 
 ## What the user sees
 

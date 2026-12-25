@@ -1,0 +1,139 @@
+# Automatic updates for the bundled dolt and bd (versions pinned in shell scripts, which Dependabot can't track).
+# Monthly (and on demand), for each of them: if the newest stable release that is at least MIN_AGE_DAYS old is newer than
+# the pinned one, pin it with scripts/update-<tool>.sh, run the tests and a Debug build on macOS, and open a pull request.
+# If a new bd needs a decision (another schema, unknown SQL, missing licences), the pull request is a draft that says so.
+# Older pull requests that this workflow opened for the same tool are closed.
+name: Update tools
+
+on:
+  schedule:
+    - cron: "0 6 1 * *" # the 1st of each month, 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+  actions: write # start CI for the PR branch
+
+concurrency:
+  group: update-tools
+  cancel-in-progress: false
+
+env:
+  MIN_AGE_DAYS: "7" # don't adopt brand-new releases
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      updates: ${{ steps.find.outputs.updates }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Find newer releases
+        id: find
+        shell: bash # with pipefail
+        run: |
+          cutoff="$(date -u -d "-${MIN_AGE_DAYS} days" +%Y-%m-%dT%H:%M:%SZ)"
+          # find_update <tool> <repository>: prints a line of JSON if there is something to update to.
+          find_update() {
+            current="$(sed -n 's/^[A-Z]*_VERSION="\(.*\)"/\1/p' "scripts/fetch-$1.sh")"
+            candidate="$(gh api "repos/$2/releases?per_page=50" --jq \
+              ".[] | select(.draft | not) | select(.prerelease | not) | select(.published_at <= \"$cutoff\")
+                   | .tag_name | ltrimstr(\"v\") | select(test(\"^[0-9]+\\\\.[0-9]+\\\\.[0-9]+$\"))" | sort -V | tail -1)"
+            echo "$1: pinned $current, newest release older than ${MIN_AGE_DAYS} days: ${candidate:-none}" >&2
+            if [ -z "$candidate" ] || [ "$candidate" = "$current" ]; then return; fi
+            newest="$(printf '%s\n%s\n' "$current" "$candidate" | sort -V | tail -1)"
+            if [ "$newest" != "$candidate" ]; then return; fi
+            existing="$(gh pr list --head "deps/$1-$candidate" --state all --json number --jq '.[0].number // empty')"
+            if [ -n "$existing" ]; then echo "$1: #$existing is already there for $candidate" >&2; return; fi
+            jq -nc --arg tool "$1" --arg version "$candidate" --arg repository "$2" '$ARGS.named'
+          }
+          # Into a file: in $(…) a failed request would go unnoticed.
+          found="$(mktemp)"
+          find_update dolt dolthub/dolt >> "$found"
+          find_update bd gastownhall/beads >> "$found"
+          echo "updates=$(jq -sc . "$found")" >> "$GITHUB_OUTPUT"
+
+  update:
+    name: Update ${{ matrix.tool }}
+    needs: check
+    if: needs.check.outputs.updates != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.check.outputs.updates) }}
+    runs-on: xcode-27
+    timeout-minutes: 45
+    env:
+      TOOL: ${{ matrix.tool }}
+      VERSION: ${{ matrix.version }}
+      REPOSITORY: ${{ matrix.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Fetch the pinned tools
+        run: |
+          ./scripts/fetch-dolt.sh
+          ./scripts/fetch-bd.sh
+
+      - name: Pin the new version
+        run: |
+          echo "OLD=$(sed -n 's/^[A-Z]*_VERSION="\(.*\)"/\1/p' "scripts/fetch-$TOOL.sh")" >> "$GITHUB_ENV"
+          old_schema="$(./scripts/bd-schema.sh)"
+          "./scripts/update-$TOOL.sh" "$VERSION"
+          new_schema="$(./scripts/bd-schema.sh)"
+          echo "OLD_SCHEMA=$old_schema" >> "$GITHUB_ENV"
+          echo "NEW_SCHEMA=$new_schema" >> "$GITHUB_ENV"
+
+      - name: Install the build tools
+        run: |
+          brew install xcodegen
+          if [ "$TOOL" = bd ]; then brew install go; fi # for collect-bd-licenses.sh
+
+      # A failure here and in the tests may be something for a person to decide: open-update-pr.sh finds out.
+      - name: Collect the licences of the libraries in bd
+        id: licences
+        if: matrix.tool == 'bd'
+        continue-on-error: true
+        shell: bash # with pipefail, unlike the default: otherwise `tee` hides the failure
+        run: ./scripts/collect-bd-licenses.sh 2>&1 | tee "$RUNNER_TEMP/licences.log"
+
+      - name: Test (the new tool reads the fixture, writes one working copy in turns with the other one, sandbox, …)
+        id: tests
+        continue-on-error: ${{ matrix.tool == 'bd' }}
+        working-directory: Packages/BeadsKit
+        shell: bash # with pipefail
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - name: Debug build (embeds and signs dolt and bd)
+        if: steps.licences.outcome != 'failure' # without them it fails on purpose
+        run: |
+          xcodegen generate --quiet
+          xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build -quiet
+
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LICENCES: ${{ steps.licences.outcome }}
+          TESTS: ${{ steps.tests.outcome }}
+        run: ./.github/scripts/open-update-pr.sh
+
+      # Only the newest update of a tool stays open. Touches only pull requests opened by this workflow's bot.
+      - name: Close superseded pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          new="$(gh pr view "deps/$TOOL-$VERSION" --json number --jq .number)"
+          open="$(gh pr list --state open --base main --limit 100 --json number,headRefName,author,isCrossRepository --jq '
+            .[] | select(.author.login == "app/github-actions" and (.isCrossRepository | not))
+                | select(.headRefName | test("^deps/'"$TOOL"'-[0-9.]+$")) | .headRefName')"
+          for branch in $open; do
+            version="${branch#"deps/$TOOL-"}"
+            newest="$(printf '%s\n%s\n' "$version" "$VERSION" | sort -V | tail -1)"
+            if [ "$version" = "$VERSION" ] || [ "$newest" != "$VERSION" ]; then continue; fi
+            gh pr close "$branch" --comment "Superseded by #$new." --delete-branch
+          done

@@ -1,6 +1,7 @@
 # Monthly update pull requests for dolt and bd — design
 
-Pull request: #4. Items marked **[call]** are the author's choices, not the owner's.
+Bead: `beads-desktop-kzk`, pull request #4. Approved 2026-12-25. Items marked **[call]** are the author's choices, not
+the owner's.
 
 ## Why
 
@@ -68,8 +69,8 @@ Before merging, on this Mac, with `gh` replaced by a stub that records the calls
 
 - Pinned to 1.4.1, updated to 1.4.2 with the real script: same schema, all tests, licences, Debug build, normal pull
   request.
-- Schema and SQL: no two releases report different schemas (1.4.0 and older don't report one). So a wrapper around `bd`
-  reports another number, and an entry is taken out of the allow-list for the test. Both must give a draft.
+- Schema and SQL: no two releases report different schemas (1.4.0 and older don't report one). So the tests run in copies
+  that expect schema 73, or whose allow-list lacks what `bd` creates. The draft is made from their real output.
 - The licence script fails: draft. An unrelated test fails: no pull request.
 - Closing old pull requests: only the bot's, only of the same tool, only older versions.
 

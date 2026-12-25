@@ -57,8 +57,8 @@ project is read-only. The app never upgrades a schema and never merges.
 Requires Xcode 27+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```sh
-./scripts/fetch-dolt.sh          # pinned dolt 2.8.4 → Vendor/dolt/dolt (checksum-verified, gitignored)
-./scripts/fetch-bd.sh            # pinned bd 1.4.2   → Vendor/bd/bd     (checksum-verified, gitignored)
+./scripts/fetch-dolt.sh          # pinned dolt → Vendor/dolt/dolt (checksum-verified, gitignored)
+./scripts/fetch-bd.sh            # pinned bd   → Vendor/bd/bd     (checksum-verified, gitignored)
 xcodegen generate                # BeadsDesktop.xcodeproj (generated, gitignored)
 open BeadsDesktop.xcodeproj      # Run → "BeadsDesktop Debug" (the scheme uses Debug for every action)
 ```
@@ -121,40 +121,37 @@ The Debug app can check but never installs. End-to-end test without publishing a
 (`BEADS_VERSION=0.0.9 scripts/build-release.sh`), copy `dist/BeadsDesktop.app` somewhere writable and run
 `open --env BEADS_UPDATE_TEST_AUTOINSTALL=1 --stderr /tmp/upd.log <copy>` — it installs the newest release and logs each step.
 
-## Keeping dolt up to date
+## Keeping dolt and bd up to date
 
-The bundled dolt is pinned (version + sha256) in `scripts/fetch-dolt.sh`.
+Both tools are pinned (version + sha256), in `scripts/fetch-dolt.sh` and `scripts/fetch-bd.sh`.
 
-- **Automatically:** `.github/workflows/update-dolt.yml` runs on the 1st of each month (and via Actions → Update dolt →
-  Run workflow, e.g. before a release). If the newest stable dolt release that is at least 7 days old is newer than the
-  pinned one, it pins it, runs the tests and a Debug build on macOS, and opens a pull request `deps/dolt-<version>`
-  assigned to the repository owner, closing the older ones it replaces. Merge it; users get it with the
-  next app release. Release right away only for an urgent dolt fix. Needs Settings → Actions → General → "Allow GitHub
-  Actions to create and approve pull requests".
-- **By hand:** `scripts/update-dolt.sh 2.8.0` (downloads, records the sha256, fetches), then `swift test`.
+- **Automatically:** `.github/workflows/update-tools.yml` runs on the 1st of each month (and via Actions → Update tools →
+  Run workflow, e.g. before a release). For each tool, if the newest stable release that is at least 7 days old is newer
+  than the pinned one, it pins it, runs the tests and a Debug build on macOS, and opens a pull request
+  `deps/dolt-<version>` or `deps/bd-<version>` assigned to the repository owner, closing the older ones it replaces.
+  Merge it; users get it with the next app release. Release right away only for an urgent fix. Needs Settings →
+  Actions → General → "Allow GitHub Actions to create and approve pull requests".
+- **dolt by hand:** `scripts/update-dolt.sh 2.8.0` (downloads, records the sha256, fetches), then `swift test`.
+- **bd by hand:** see the next section.
 
 `dolt` and `bd` (which has its own Dolt engine built in) write the same working copy, so the tests that alternate them
-must pass before a `dolt` update is merged.
+must pass before an update of either is merged.
 
 ## Updating bd
 
-`bd` is pinned in `scripts/fetch-bd.sh` and is updated by hand only, never automatically:
+A pull request for a new `bd` is a **draft** if something has to be decided or done by a person first; its text says what.
+Check out its branch, do the steps below that it names, push, and mark it as ready. By hand, do all of them:
 
-1. Change `BD_VERSION` and `BD_SHA256` (of `beads_<version>_darwin_arm64.tar.gz`; also in the line's comment).
-2. `scripts/fetch-bd.sh`, then `swift test`. If `reportsTheSchemaItWrites` fails with "not in the allow-list", the new
-   `bd` creates SQL (a view, a default, a constraint) that the app would refuse in every project. Look at what is new
-   and what it does, then extend `StoredSQL.createdByBd`.
+1. `scripts/update-bd.sh 1.4.2` (downloads, checks and records the sha256, fetches).
+2. `swift test`. If `reportsTheSchemaItWrites` fails with "not in the allow-list", the new `bd` creates SQL (a view, a
+   default, a constraint) that the app would refuse in every project. Look at what is new and what it does, then extend
+   `StoredSQL.createdByBd`. With "not created by this bd", a new database no longer has something from the list: remove
+   it, unless a database that the new `bd` migrated from the old schema still has it.
 3. `scripts/collect-bd-licenses.sh` (needs Go: `brew install go`), and commit `Resources/Licenses/`: the licences of the
    libraries in `bd` ship with the app. The build fails if they are those of another version.
-4. Check the schema, `latest_schema_migration` in the output of the command below. It runs in an empty folder with a
-   throwaway `HOME`, because `bd` writes settings there and looks for a beads workspace around the current folder. If
-   the schema is new, the app will edit only projects at that schema: projects still on the old one become read-only
-   for users until they upgrade them. Say so in the release notes, and extend `BeadsReader.testedSchemaVersions` if it
-   is above the tested range.
-
-   ```sh
-   BD="$PWD/Vendor/bd/bd"; (cd "$(mktemp -d)" && HOME="$PWD" BD_DISABLE_METRICS=1 "$BD" version --json)
-   ```
+4. `scripts/bd-schema.sh` prints the schema that `bd` writes. If it is new, the app will edit only projects at that
+   schema: projects still on the old one become read-only for users until they upgrade them. Say so in the release notes,
+   change the number in the tests, and extend `BeadsReader.testedSchemaVersions` if it is above the tested range.
 
 ## Debug and Release are separate apps
 
@@ -181,7 +178,7 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 
 `.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests, a Debug build and the tests of the app
 model on every pull request to `main` and every push to `main`. "Tests and build" is a required status check for merging
-into `main`. Dolt-update PRs (opened by a bot, which doesn't trigger workflows) start it themselves.
+into `main`. The workflow that opens the PRs for new tools starts it for them (a bot's PR doesn't trigger workflows).
 
 All macOS jobs use GitHub's macOS 27 image (label `xcode-27`) with its default Xcode. The app also supports macOS 26,
 but nothing in CI tests it there: check a release on macOS 26 by hand.

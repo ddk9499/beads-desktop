@@ -7,7 +7,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-  workflow_dispatch: # also started by update-dolt.yml for its PR branches (bot-opened PRs don't trigger CI)
+  workflow_dispatch: # also started by update-tools.yml for its PR branches (bot-opened PRs don't trigger CI)
 
 permissions:
   contents: read
