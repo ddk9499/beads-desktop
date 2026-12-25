@@ -71,6 +71,9 @@ again if the file is missing. Checked in a Debug build.
 Make databases with real old releases, migrate them with the bundled `bd`, and compare their SQL with
 `StoredSQL.createdByBd`. Texts that `bd` itself wrote are added exactly, by name and text; the check gets no looser.
 
+Result: nothing to add. Databases of 15 releases from 0.56.1 to 1.4.1, migrated to schema 74 in 23 ways, pass
+`WorkingCopy.inspect`; one with a planted view does not. Releases before 0.56 make no Dolt database on macOS.
+
 ### Task 8 (`jzb`): The board and the drag
 
 The drag state moves out of `BoardView.body` into an observable object that only the highlights and the drop delegates read.

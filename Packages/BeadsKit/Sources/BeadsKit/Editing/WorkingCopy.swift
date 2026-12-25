@@ -352,8 +352,8 @@ struct StoredSQL: Hashable, Decodable {
         kind == Self.columnDefault ? StoredSQL(kind: kind, name: "", body: body) : self
     }
 
-    /// All SQL in a database made by the bundled `bd`; a test compares it with a new one. Databases that were migrated from
-    /// an older schema have the same texts.
+    /// All SQL in a database made by the bundled `bd`; a test compares it with a new one. Databases that it migrated from
+    /// an older schema have the same texts: checked with releases from 0.56 on, the first with Dolt on macOS.
     static let createdByBd: Set<StoredSQL> = {
         let defaults = [
             "DEFAULT_GENERATED: CURRENT_TIMESTAMP",
