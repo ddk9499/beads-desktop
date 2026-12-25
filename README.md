@@ -27,21 +27,26 @@ Nothing can be dropped on Blocked, and a blocked card with open blockers cannot 
 it takes work away from somebody else or closes an issue with open blockers or children. An issue taken by someone else
 cannot be claimed until you reassign it.
 
+Some values belong to tools: an issue with status `hooked` or `pinned` keeps its status and assignee (and cannot be
+dragged), and one of a system type (message, molecule, gate, event) keeps its type.
+
 **Sending.** An edit shows at once and is sent in the background; the card is marked "sending" until it is on the
 remote. If somebody changed the same field first, your change is not applied and a message says so. Offline or after a
 remote error, edits wait and are retried (also after a restart), with **Retry** and **Discard** in a banner. The SSH key
-needs write access to the repository.
+needs write access to the repository. If a project becomes read-only while edits wait, they are dropped, and a message
+lists them with the reason.
 
 **Your name.** beads records who made each change, so use the same name as your terminal and agents. It is set per
 project: if a known name (the one used in another project, or your global git `user.name`) already occurs in the
-project's data, the app uses it; otherwise it asks once, on the first edit. You can change it in the project's settings.
-The name is visible to everyone who can read the repository. Because the name is shared, the app cannot tell you from
-your own agents and does not ask before changing what they work on.
+project's data, the app uses it; otherwise it asks once, on the first edit. To change it, right-click the project in the
+sidebar → **Name in beads…**. The name is visible to everyone who can read the repository. Because the name is shared,
+the app cannot tell you from your own agents and does not ask before changing what they work on.
 
 **Which projects can be edited:** only those at the schema of the bundled `bd` (74, `bd` 1.4.x). Older ones are
-read-only and the app says why; see beads'
-[upgrading guide](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md). The app never
-upgrades a schema and never merges.
+read-only; see beads'
+[upgrading guide](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md). A project whose
+database contains SQL that `bd` did not create (a trigger, for example) is read-only too, because an edit could run it.
+The inspector shows the reason. The app never upgrades a schema and never merges.
 
 ## Build
 
@@ -131,9 +136,15 @@ must pass before a `dolt` update is merged.
 
 1. Change `BD_VERSION` and `BD_SHA256` (of `beads_<version>_darwin_arm64.tar.gz`; also in the line's comment).
 2. `scripts/fetch-bd.sh`, then `swift test`.
-3. Check the schema: `Vendor/bd/bd version --json` → `latest_schema_migration`. If it is new, the app will edit only
-   projects at that schema: projects still on the old one become read-only for users until they upgrade them. Say so in
-   the release notes, and extend `BeadsReader.testedSchemaVersions` if it is above the tested range.
+3. Check the schema, `latest_schema_migration` in the output of the command below. It runs in an empty folder with a
+   throwaway `HOME`, because `bd` writes settings there and looks for a beads workspace around the current folder. If
+   the schema is new, the app will edit only projects at that schema: projects still on the old one become read-only
+   for users until they upgrade them. Say so in the release notes, and extend `BeadsReader.testedSchemaVersions` if it
+   is above the tested range.
+
+   ```sh
+   BD="$PWD/Vendor/bd/bd"; (cd "$(mktemp -d)" && HOME="$PWD" BD_DISABLE_METRICS=1 "$BD" version --json)
+   ```
 
 ## Debug and Release are separate apps
 
@@ -159,8 +170,8 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 ## CI
 
 `.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests and a Debug build on every pull
-request to `main` and every push to `main`. "Tests and build" is a required status check for merging into `main`. Dolt-update PRs (opened by a bot, which
-doesn't trigger workflows) start it themselves.
+request to `main` and every push to `main`. "Tests and build" is a required status check for merging into `main`.
+Dolt-update PRs (opened by a bot, which doesn't trigger workflows) start it themselves.
 
 ## Tests
 
@@ -174,6 +185,11 @@ BEADS_IT_SSH_KEY=~/.ssh/<key GitHub accepts> \
 BEADS_IT_PRIVATE=git@github.com:<owner>/<private repo with beads data>.git \
 BEADS_IT_OTHER_KEY=~/.ssh/<key GitHub does NOT accept> \
 swift test
+
+# one real edit and push; only to a disposable repository with `beads-write-test` in its name
+BEADS_IT_WRITE_REPO=git@github.com:<owner>/beads-write-test.git \
+BEADS_IT_SSH_KEY=~/.ssh/<key with write access> \
+swift test --filter WorkingCopyRealHostTests
 ```
 
 Suites that need `Vendor/dolt/dolt` or `Vendor/bd/bd` are skipped without them: run both fetch scripts first.
@@ -187,19 +203,23 @@ Suites that need `Vendor/dolt/dolt` or `Vendor/bd/bd` are skipped without them: 
 
 Sending edits uses a hidden working copy per project (`projects/<id>/workspace/`), separate from the snapshots:
 
-1. `dolt` fetches and hard-resets it to the remote's `main` (or clones it), then checks its tables and schema version.
+1. `dolt` fetches and hard-resets it to the remote's `main` (or clones it), then checks it: tables, foreign SQL, schema
+   version.
 2. The bundled `bd` re-applies each pending edit, unless somebody else changed what it depends on. `bd` has no network.
-3. `dolt` checks the schema version again and pushes; if someone else pushed first, start again from 1.
+3. `dolt` repeats the whole check, makes sure that nothing is left uncommitted, and pushes; if someone else pushed
+   first, start again from 1.
 4. A normal sync follows. The app never merges and never upgrades a schema.
 
 Data from the remote is untrusted:
 - tree entries are validated (plain files only, strict names, size/count limits, known manifest format);
 - only base tables are read — if a beads table is replaced by a SQL VIEW (code dolt would run) the snapshot is refused;
 - reading with `dolt` and every `bd` command run under `sandbox-exec`: no network, writes only to the app's own
-  snapshot or working copy and private config folders, no reads under `~` besides those; collected output is capped and
-  runaway processes are killed (SIGTERM → SIGKILL). Only `git` and `dolt` clone, fetch and push reach the remote;
-- `bd` gets a cleared environment and a private `HOME`; SQL views, triggers and procedures in the working copy are
-  refused before it opens it (beads' own two views excepted);
+  snapshot or working copy and private config folders, no reads in `/Users`, `/Volumes` and shared temporary folders
+  except the paths they need; collected output is capped and runaway processes are killed (SIGTERM → SIGKILL). Only
+  `git` and `dolt` clone, fetch and push reach the remote;
+- `bd` gets a cleared environment and a private `HOME`. Before it opens the working copy, all SQL that `bd` itself does
+  not create is refused: views, triggers, procedures, events, generated columns, expression defaults, expression indexes
+  and CHECK constraints. Such a project is read-only;
 - SQL never interpolates unvalidated strings;
 - bead text is shown as inline markdown with http(s) links only (no HTML, images or other URL schemes);
 - github.com host keys are pinned (the user's known_hosts is not consulted for it; the 2023 RSA key is revoked);
@@ -218,3 +238,9 @@ open "build/DerivedData/Build/Products/Debug/BeadsDesktop Debug.app" --args \
 Writes a PNG of the main window and quits; no screen-recording permission needed. Launch via
 `open <app> --args …` (a directly started binary may get no window). In Graph mode (`-debugMode graph`)
 `-debugGraphSnapshot <png>` also captures the web view.
+
+To try the app without touching your own data, build it with its own bundle id
+(`xcodebuild … PRODUCT_BUNDLE_IDENTIFIER=local.beads-write-test.app`) and start it with
+`open --env CFFIXED_USER_HOME=<empty folder> <app> --args -debugNoNotifications YES`: its data goes to that folder, and
+macOS is not asked for permission to show notifications. The preferences are not redirected: they go to a domain named
+like the bundle id (`defaults delete local.beads-write-test.app` removes them).
