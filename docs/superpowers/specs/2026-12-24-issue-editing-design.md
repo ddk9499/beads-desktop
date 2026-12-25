@@ -1,7 +1,7 @@
 # Editing issues from the app (stage 1: quick edits)
 
-Date: 2026-12-24, updated 2026-12-25 for `bd` 1.4.2 and `dolt` 2.8.4. Status: approved by the owner on 2026-12-25 and
-implemented.
+Date: 2026-12-24, updated 2026-12-25 for `bd` 1.4.2 and `dolt` 2.8.4. Status: approved by the owner on 2026-12-25,
+amended during implementation, implemented.
 Builds on `docs/mvp-plan.md` and `docs/spike-dolt-data-ref.md`.
 
 Markers used below: **[owner]** = decided by the owner; **[call]** = the author's call, open to correction.
