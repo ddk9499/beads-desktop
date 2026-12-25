@@ -51,7 +51,7 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         let (env, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
         let info = try await BdClient(env: env).info()
-        #expect(info == BdInfo(version: "1.4.2", schema: schema))
+        #expect(info.schema == schema) // the version is checked by scripts/fetch-bd.sh
         #expect(BeadsReader.testedSchemaVersions.contains(info.schema))
 
         let copy = WorkingCopy(of: "git+file:///none", env: env, root: root)
@@ -59,9 +59,10 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         try await timed("bd init") { try await BdClient(env: env).initWorkspace(at: copy.workspace) }
         #expect(try await copy.data().schemaVersion == info.schema)
         // The allow-list of `inspect` is exactly what this bd creates: an update of bd that changes it must fail here.
-        let created = try await StoredSQL.all(in: copy.database, dolt: DoltClient(env: env))
-        #expect(Set(created.map(\.comparable)).subtracting(StoredSQL.createdByBd) == [], "not in the allow-list")
-        #expect(StoredSQL.createdByBd.subtracting(created.map(\.comparable)) == [], "not created by this bd")
+        // .github/scripts/open-update-pr.sh looks for the lines with these two messages.
+        let created = Set(try await StoredSQL.all(in: copy.database, dolt: DoltClient(env: env)).map(\.comparable))
+        for sql in created.subtracting(StoredSQL.createdByBd) { Testing.Issue.record("not in the allow-list: \(oneLine(sql))") }
+        for sql in StoredSQL.createdByBd.subtracting(created) { Testing.Issue.record("not created by this bd: \(oneLine(sql))") }
         try await copy.inspect(schema: info.schema)
 
         // bd commits to the workspace's own git repository: not under the macOS user's name.
@@ -71,6 +72,10 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         // No usage metrics: neither a queue of events nor a file about them.
         let home = FileManager.default.enumerator(atPath: env.paths.bdHome.path)?.compactMap { $0 as? String } ?? []
         #expect(!home.contains { $0.hasSuffix(".evtq") || $0.contains("config/bd") }, "\(home)")
+    }
+
+    private func oneLine(_ sql: StoredSQL) -> String {
+        "\(sql.kind) \(sql.name): \(sql.body.split(whereSeparator: \.isWhitespace).joined(separator: " "))"
     }
 
     /// One workspace for everything `bd` refuses: making one takes seconds.
