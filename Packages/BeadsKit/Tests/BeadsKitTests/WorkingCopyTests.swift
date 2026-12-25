@@ -231,8 +231,16 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         #expect(!text.contains("Uploading") && !text.contains("\r") && !text.contains("hint:"), "\(text)")
     }
 
-    @Test func aBrokenCopyIsNotRemoteTrouble() {
-        #expect(!DoltFailure(command: "fetch", output: "corrupt manifest").isRemoteTrouble)
+    /// A connection that broke off in the middle ends with other words than one that was never made.
+    @Test(arguments: ["fatal: the remote end hung up unexpectedly", "fatal: early EOF\nfatal: fetch-pack: invalid index-pack output",
+                      "fetch-pack: unexpected disconnect while reading sideband packet", " ! [remote rejected] main (hook declined)"])
+    func aBrokenConnectionIsRemoteTrouble(_ output: String) {
+        #expect(DoltFailure(command: "push", output: output).isRemoteTrouble)
+    }
+
+    @Test(arguments: ["corrupt manifest", "error: unable to write loose object file: Permission denied"])
+    func aBrokenCopyIsNotRemoteTrouble(_ output: String) {
+        #expect(!DoltFailure(command: "fetch", output: output).isRemoteTrouble)
     }
 }
 
@@ -585,7 +593,8 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
 
         // What a quit in the middle and a broken copy leave behind.
         let projectDir = copy.workspace.deletingLastPathComponent()
-        for garbage in ["workspace/.beads/embeddeddolt/app/.dolt/noms", "workspace-new/.beads", "workspace-tmp"] {
+        for garbage in ["workspace/.beads/embeddeddolt/app/.dolt/noms", "workspace-new/.beads", "workspace-tmp",
+                        "workspace-clone/.dolt/noms"] {
             let directory = projectDir.appending(path: garbage)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data("garbage".utf8).write(to: directory.appending(path: "manifest"))

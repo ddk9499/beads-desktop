@@ -218,7 +218,7 @@ Sending edits uses a hidden working copy per project (`projects/<id>/workspace/`
    version.
 2. The bundled `bd` re-applies each pending edit, unless somebody else changed what it depends on. `bd` has no network.
 3. `dolt` repeats the whole check, makes sure that nothing is left uncommitted, and pushes; if someone else pushed
-   first, start again from 1.
+   first, start again from 1. A copy that has grown by more than 10 MB is compacted afterwards.
 4. A normal sync follows. The app never merges and never upgrades a schema.
 
 Data from the remote is untrusted:

@@ -700,6 +700,100 @@ private func waitForFile(_ file: URL) async throws {
         let again = await scene.send(edits)
         #expect(again.report == .allSaved(edits))
     }
+
+    /// Whatever is wrong with the copy, the next push from it would fail as well. A bad connection is no reason to
+    /// download everything again.
+    @Test func aPushThatFailsOnThisMacLeadsToANewCopy() async throws {
+        let scene = try await Scene()
+        defer { scene.remove() }
+        let mark = scene.copy.database.appending(path: ".dolt/broken")
+        try Data().write(to: mark)
+        let env = try scene.misbehaving(dolt: """
+            push*) if [ -e .dolt/broken ]; then cat .dolt/broken >&2; exit 1; fi ;;
+            """)
+        let edits = [edit(scene.ids[0], .priority(0))]
+        try Data("fatal: the remote end hung up unexpectedly".utf8).write(to: mark)
+        let disconnected = await scene.send(edits, with: scene.sender(env: env))
+        #expect(disconnected.report.asksToRetry && FileManager.default.fileExists(atPath: mark.path))
+
+        try Data("error: unable to write loose object file: Permission denied".utf8).write(to: mark)
+        let failed = await scene.send(edits, with: scene.sender(env: env))
+        #expect(failed.report.asksToRetry && failed.report.outcomes.isEmpty, "\(failed.report)")
+        let again = await scene.send(edits, with: scene.sender(env: env))
+        #expect(again.report == .allSaved(edits))
+        #expect(again.pushes.count == 1)
+    }
+
+    /// The commit of a failed push is still there, and nothing removes it. The edit is in the data, but only on this Mac.
+    @Test func anEditThatIsOnlyInTheCopyIsPushed() async throws {
+        let scene = try await Scene()
+        defer { scene.remove() }
+        let offline = try scene.misbehaving(dolt: """
+            push*) echo 'fatal: Could not read from remote repository.' >&2; exit 1 ;;
+            """)
+        var pending = edit(scene.ids[0], .priority(0))
+        let failed = await scene.send([pending], with: scene.sender(env: offline))
+        #expect(failed.report.asksToRetry)
+        pending.attemptedCommit = try #require(failed.pushes.first?.commit)
+
+        let withoutReset = try scene.misbehaving(dolt: """
+            *"'--hard', 'remotes/origin/main'"*) echo '{"rows": [{"status":0}]}'; echo '{"rows": [{"status":0}]}'; exit 0 ;;
+            """)
+        let sent = await scene.send([pending], with: scene.sender(env: withoutReset))
+        #expect(sent.report == .allSaved([pending]))
+        #expect(sent.pushes.count == 1)
+        #expect(try await scene.alice()({ try $0.rows() })[scene.ids[0]]?.priority == 0)
+    }
+
+    /// The download is the expensive part, and it is brought up to date before it is used.
+    @Test func aFinishedDownloadSurvivesAFailingInit() async throws {
+        let scene = try await Scene()
+        defer { scene.remove() }
+        scene.copy.delete()
+        let clones = scene.root.appending(path: "clones"), countClones = "clone*) echo clone >> '\(clones.path)' ;;"
+        let env = try scene.misbehaving(bd: "*' init '*) echo 'Error: no space left on device' >&2; exit 1 ;;", dolt: countClones)
+        let edits = [edit(scene.ids[0], .priority(0))]
+        for _ in 1...2 {
+            let failed = await scene.send(edits, with: scene.sender(env: env))
+            #expect(failed.report == SendReport(stop: .retryLater("no space left on device")))
+        }
+        let alice = try await scene.alice()
+        try await alice { try $0.bd("update", scene.ids[1], "--priority=4"); try $0.push() }
+
+        let sent = await scene.send(edits, with: scene.sender(env: try scene.misbehaving(dolt: countClones)))
+        #expect(sent.report == .allSaved(edits))
+        #expect(try String(contentsOf: clones, encoding: .utf8) == "clone\n")
+        let rows = try await alice { try $0.pull(); return try $0.rows() }
+        #expect(rows.mapValues(\.priority) == [scene.ids[0]: 0, scene.ids[1]: 4])
+        let projectDir = scene.copy.workspace.deletingLastPathComponent()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: projectDir.path) == ["workspace"])
+    }
+
+    /// Dolt adds about 0.1 MB for each send and cleans up only when told to.
+    @Test(arguments: [false, true]) func compactsACopyThatHasGrown(whileCompactingFails fails: Bool) async throws {
+        let scene = try await Scene()
+        defer { scene.remove() }
+        // In the database, because the sandbox lets the clean-up write nowhere else.
+        let calls = scene.copy.database.appending(path: ".dolt/calls")
+        let env = try scene.misbehaving(dolt: """
+            push*) echo push >> .dolt/calls ;;
+            *DOLT_GC*) echo compact >> .dolt/calls; \(fails ? "exit 1" : "") ;;
+            """)
+        let first = [edit(scene.ids[0], .priority(0))], second = [edit(scene.ids[0], .priority(3), priority: 0)]
+        #expect(await scene.send(first, with: scene.sender(env: env)).report == .allSaved(first))
+        #expect(try String(contentsOf: calls, encoding: .utf8) == "push\n")
+
+        let noms = scene.copy.database.appending(path: ".dolt/noms")
+        try Data(count: 11_000_000).write(to: noms.appending(path: "grown"))
+        #expect(await scene.send(second, with: scene.sender(env: env)).report == .allSaved(second))
+        #expect(try String(contentsOf: calls, encoding: .utf8) == "push\npush\ncompact\n")
+        let hasOldData = try FileManager.default.contentsOfDirectory(atPath: noms.appending(path: "oldgen").path).count > 1
+        #expect(hasOldData == !fails)
+
+        let third = [edit(scene.ids[1], .priority(1))]
+        #expect(await scene.send(third, with: scene.sender(env: env)).report == .allSaved(third))
+        #expect(try await scene.alice()({ try $0.rows() }).mapValues(\.priority) == [scene.ids[0]: 3, scene.ids[1]: 1])
+    }
 }
 
 // MARK: - Interruptions

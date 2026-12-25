@@ -60,7 +60,9 @@ again if the file is missing. Checked in a Debug build.
 
 ### Task 6 (`57f`): Look after the hidden working copy
 
-- Compaction: rule and numbers follow from the measurement, see below.
+- Compaction: `CALL DOLT_GC()` in the existing SQL sandbox, after a push, when the files directly in `.dolt/noms` exceed
+  10 MB. Measured over 200 sends with 500 issues: 0.13 MB for each send alone, 0.27 MB with another agent pushing; a
+  compaction took 0.3 s and left 5.7 of 17 MB. Dolt cleans its git cache of the remote once a day by itself.
 - A clone may take longer than a fetch or a push: its own, longer limit.
 - A clone that is complete survives a failing `bd init` and is brought up to date at the next try, not downloaded again.
 - A push that fails for a local reason leads to a new clone at the next try; a failure of the network or a refusal doesn't.

@@ -236,7 +236,8 @@ had closed went back to in progress that way. Re-applying lets the app see the c
 For all pending edits of a project:
 
 1. **Refresh** the working copy with the bundled `dolt`: fetch and hard-reset to the remote's `main`, or clone if there
-   is no copy. A copy that cannot be refreshed is deleted and cloned again.
+   is no copy. A copy that cannot be refreshed is deleted and cloned again. A clone may take 30 minutes, the other
+   commands 10. A complete clone is kept if `bd init` fails after it, and the next try only fetches into it.
 2. **Check** with `dolt`, before any `bd` command runs, that beads tables are real tables, not views (the reader's
    rule), and that the schema version is the supported one. beads' own views `ready_issues` and `blocked_issues` are
    expected, with exactly the text `bd` gives them. If the check fails, stop: the project becomes read-only.
@@ -255,7 +256,10 @@ For all pending edits of a project:
    publishes only commits. `bd` 1.4.2 should not upgrade a database without consent; this is
    the second safety net. If the version changed, delete the copy and stop. Nothing has been published at this point.
 5. **Push** with `dolt`. If it is rejected because someone else pushed, go back to step 1. After 3 rejections in a row,
-   treat it as a remote error.
+   treat it as a remote error. Whether there is anything to push is decided by the remote's `main`: a commit left in the
+   copy by a failed push is not saved. If the push fails and neither the remote nor the connection is to blame, the copy
+   is deleted. After a push, a copy with more than 10 MB of new data is compacted with `DOLT_GC` (100 to 180 edits,
+   less than a second).
 6. **Sync** the project the normal way. The edits stop being "pending" with the first sync that starts after the push.
 
 **`bd` never uses the network.** `dolt` clones, fetches and pushes; `bd` only edits the local copy. Tested offline with
