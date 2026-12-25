@@ -209,6 +209,16 @@ struct SendingTests {
         #expect(app.notices.first?.hasPrefix("Unsent changes can't be stored on this Mac") == true)
     }
 
+    /// The discarded edit is still in the file and would be sent after the next start: not something to be silent about.
+    @Test func anEditThatCannotBeRemovedFromTheDiskIsReported() async throws {
+        let app = try await appWithAFailedSend()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: app.projectFolder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: app.projectFolder.path) }
+        app.model.discardEdits(app.id)
+        #expect(app.hasStoredEdits)
+        #expect(app.notices.count == 1)
+    }
+
     @Test func aBoardThatIsReadyLateDoesNotReplaceANewerOne() async throws {
         let app = try TestApp(beads(issue("a"), issue("b")))
         try await app.launch()

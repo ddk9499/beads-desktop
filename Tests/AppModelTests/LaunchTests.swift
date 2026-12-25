@@ -73,6 +73,50 @@ struct LaunchTests {
         #expect(app.remote.data.issues[0].priority == 3)
     }
 
+    /// The push has arrived, but the last snapshot is from before it.
+    @Test func whatTheUserDidBeforeTheAppWasQuitIsNoNews() async throws {
+        let app = try TestApp(beads(issue("a"), issue("b")))
+        try await app.launch()
+        app.remote.syncGate = Gate()
+        try await app.edit("a", .status("closed")).finished()
+        try await until("the sync after the push runs") { app.remote.events.last == .syncBegan }
+        #expect(app.hasStoredEdits)
+        app.remote.data = try beads(issue("a", status: "closed"), issue("b", status: "closed"))
+        app.remote.forgetEvents()
+
+        let gate = Gate()
+        app.remote.syncGate = gate
+        try await app.relaunch().finished()
+        try await until("the board shows the edit") { app.shown("a")?.status == "closed" }
+        #expect(app.shown("b")?.status == "open")
+        #expect(app.queue.pendingIssueIDs.isEmpty)
+
+        gate.open()
+        try await app.settle()
+        try await until("the change by somebody else is news") { !app.notifier.posted.isEmpty }
+        #expect(app.notifier.posted.map(\.issue.id) == ["b"])
+        #expect(app.model.recentChanges[app.id]?.keys.sorted() == ["b"])
+        #expect(app.remote.events == [.syncBegan, .syncEnded])
+        #expect(!app.hasStoredEdits)
+        #expect(app.notices.isEmpty)
+    }
+
+    /// An edit may only be forgotten on disk when the snapshot that contains it is the one the next start shows.
+    @Test func quittingWhileASyncIsTakenOverMakesNoNewsEither() async throws {
+        let app = try TestApp(beads(issue("a")))
+        try await app.launch()
+        app.boards.gates[0] = Gate()
+        try await app.edit("a", .status("closed")).finished()
+        try await until("the new snapshot replaces the edit") { app.remote.events.last == .syncEnded && app.queue.overlay.isEmpty }
+
+        app.boards.gates = [:]
+        app.relaunch()
+        try await app.settle()
+        #expect(app.shown("a")?.status == "closed")
+        #expect(app.notifier.posted.isEmpty)
+        #expect(app.model.recentChanges[app.id] == nil)
+    }
+
     @Test func unreadableEditsAreKeptAndReported() async throws {
         let app = try await appWithAStoredEdit()
         try Data("junk".utf8).write(to: app.projectFolder.appending(path: "pending-edits.json"))

@@ -218,10 +218,30 @@ private func failOnce(_ queue: inout EditQueue, now: Date = t0) {
         queue.finish(report(stop: .retryLater("timed out")), now: t0)
         #expect(queue.waiting.map(\.attemptedCommit) == ["abc", nil])
 
-        try store.save(queue.waiting)
-        let relaunched = EditQueue(waiting: try store.load())
+        try store.save(queue.stored)
+        let relaunched = EditQueue(try store.load())
         #expect(relaunched.waiting == queue.waiting)
         #expect(relaunched.isDue(now: t0))
+    }
+
+    /// Quit between the push and the sync after it: the edit is shown and waits for a sync, but there is nothing to send.
+    @Test func aSavedEditSurvivesARelaunch() throws {
+        let dir = try TemporaryDirectory()
+        let store = PendingEditsStore(projectDir: dir.url)
+        var queue = EditQueue()
+        let edit = makeEdit()
+        queue.add(edit)
+        _ = queue.beginSend()
+        queue.finish(report([(edit, .saved)]), now: t0)
+
+        try store.save(queue.stored)
+        var relaunched = EditQueue(try store.load())
+        #expect(relaunched.saved == [edit] && relaunched.overlay == [edit])
+        #expect(!relaunched.isDue(now: t0) && relaunched.beginSend().isEmpty)
+        relaunched.dropAll(.noWriteAccess)
+        #expect(relaunched.saved == [edit] && relaunched.notices.isEmpty)
+        relaunched.synced([edit.id])
+        #expect(relaunched.stored.isEmpty)
     }
 
     @Test func readOnlyDropsEverythingLeftWithOneNotice() {
@@ -419,26 +439,38 @@ extension EditQueueTests {
             let reasons: Set<ConfirmationReason> = [.inProgressUnder("bd-2"), .openBlocker("bd-3"), .openChild("bd-4")]
             var edits = actions.map { PendingEdit(edit: makeEdit("bd-1", $0, confirmed: reasons)) }
             edits[1].attemptedCommit = "abc"
-            try store.save(edits)
-            #expect(try store.load() == edits)
+            let stored = StoredEdits(waiting: edits, saved: [makeEdit("bd-2")])
+            try store.save(stored)
+            #expect(try store.load() == stored)
+            // What versions of the app read that know nothing of saved edits.
             let json = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any]
             #expect(json?["version"] as? Int == 1)
             #expect((json?["edits"] as? [Any])?.count == actions.count)
         }
 
+        @Test func readsAFileWithoutSavedEdits() throws {
+            let edit = PendingEdit(edit: makeEdit())
+            let edits = String(decoding: try JSONEncoder().encode([edit]), as: UTF8.self)
+            try Data(#"{"version":1,"edits":\#(edits)}"#.utf8).write(to: file)
+            #expect(try store.load() == StoredEdits(waiting: [edit]))
+        }
+
         @Test func onlyTheUserCanReadTheFile() throws {
-            try store.save([PendingEdit(edit: makeEdit())])
+            try store.save(StoredEdits(waiting: [PendingEdit(edit: makeEdit())]))
             #expect(try mode() == 0o600)
-            try store.save([PendingEdit(edit: makeEdit())])
+            try store.save(StoredEdits(waiting: [PendingEdit(edit: makeEdit())]))
             #expect(try mode() == 0o600)
             #expect(try FileManager.default.contentsOfDirectory(atPath: dir.url.path) == ["pending-edits.json"])
         }
 
         @Test func savingNothingRemovesTheFile() throws {
-            try store.save([])
-            try store.save([PendingEdit(edit: makeEdit())])
-            try store.save([])
-            #expect(!exists(file))
+            try store.save(StoredEdits())
+            for stored in [StoredEdits(waiting: [PendingEdit(edit: makeEdit())]), StoredEdits(saved: [makeEdit()])] {
+                try store.save(stored)
+                #expect(exists(file))
+                try store.save(StoredEdits())
+                #expect(!exists(file))
+            }
             #expect(try store.load().isEmpty)
         }
 
@@ -455,7 +487,7 @@ extension EditQueueTests {
 
         @Test func failedSaveThrows() {
             let missing = PendingEditsStore(projectDir: dir.url.appending(path: "gone"))
-            #expect(throws: (any Error).self) { try missing.save([PendingEdit(edit: makeEdit())]) }
+            #expect(throws: (any Error).self) { try missing.save(StoredEdits(waiting: [PendingEdit(edit: makeEdit())])) }
         }
 
         @Test(arguments: ["{", "", #"{"version":2,"edits":[]}"#, #"{"version":1,"edits":[{}]}"#])
@@ -470,7 +502,7 @@ extension EditQueueTests {
         }
 
         @Test func setsAFileItMayNotReadAside() throws {
-            try store.save([PendingEdit(edit: makeEdit())])
+            try store.save(StoredEdits(waiting: [PendingEdit(edit: makeEdit())]))
             try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path)
             #expect(throws: UnreadableEditsFile.self) { try store.load() }
             #expect(!exists(file))

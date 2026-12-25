@@ -255,11 +255,12 @@ final class AppModel {
             case let .updated(data, snapshot, refID):
                 let previous = state(of: id).data
                 let waiting = edits[id]?.waiting.map(\.edit) ?? []
-                await apply(data, snapshot: snapshot, synced: saved, to: id)
+                // Before the edits in it are forgotten: the next start shows this snapshot, or the older one with the edits.
                 update(id) {
                     $0.lastCommit = data.commit
                     $0.lastRefID = refID
                 }
+                await apply(data, snapshot: snapshot, synced: saved, to: id)
                 if let previous {
                     let changes = await Task.detached(priority: .userInitiated) {
                         ChangeDetector.foreignChanges(from: previous, to: data, saved: saved, pending: waiting)
@@ -299,7 +300,7 @@ final class AppModel {
         guard project(id) != nil else { return }
         states[id, default: ProjectState()].data = data
         states[id]?.snapshot = snapshot
-        edits[id]?.synced(Set(synced.map(\.id)))
+        forgetSynced(synced, in: id)
         await rebuildBoard(id)?.value
     }
 

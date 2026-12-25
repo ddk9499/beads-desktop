@@ -72,7 +72,7 @@ extension AppModel {
         for project in projects {
             var queue = EditQueue()
             do {
-                queue = EditQueue(waiting: try PendingEditsStore(projectDir: paths.projectDir(project.id)).load())
+                queue = EditQueue(try PendingEditsStore(projectDir: paths.projectDir(project.id)).load())
             } catch {
                 let file = (error as? UnreadableEditsFile).map { " The file was kept as \($0.keptAs.lastPathComponent)." }
                 queue.note("Unsent changes from an earlier run could not be read. They were not sent.\(file ?? "")")
@@ -204,15 +204,17 @@ extension AppModel {
 
     // MARK: - The queue
 
-    /// The only way to change what waits: keeps the file and the board in step with it. Does nothing for a removed
+    /// The only way to change the queue: keeps the file and the board in step with it. Does nothing for a removed
     /// project, so a send that ends late can't bring its data back.
-    private func changeEdits(_ id: UUID, _ change: (inout EditQueue) -> Void) {
+    private func changeEdits(_ id: UUID, rebuildsBoard: Bool = true, _ change: (inout EditQueue) -> Void) {
         guard let before = edits[id] else { return }
         var queue = before
         change(&queue)
-        if queue.waiting != before.waiting, let env {
+        if queue.stored != before.stored, let env {
             do {
-                try PendingEditsStore(projectDir: env.paths.projectDir(id)).save(queue.waiting)
+                try PendingEditsStore(projectDir: env.paths.projectDir(id)).save(queue.stored)
+            } catch where queue.waiting == before.waiting {
+                // Only edits that are on the remote are out of date in the file: the next start shows them until its sync.
             } catch {
                 // Said once, not after every step of a send.
                 let text = "Unsent changes can't be stored on this Mac and are lost if you quit now. \(error.localizedDescription)"
@@ -220,7 +222,12 @@ extension AppModel {
             }
         }
         edits[id] = queue
-        if queue.overlay != before.overlay { rebuildBoard(id) }
+        if rebuildsBoard, queue.overlay != before.overlay { rebuildBoard(id) }
+    }
+
+    /// A snapshot that contains these edits has been taken over. The caller rebuilds the board.
+    func forgetSynced(_ saved: [IssueEdit], in id: UUID) {
+        changeEdits(id, rebuildsBoard: false) { $0.synced(Set(saved.map(\.id))) }
     }
 
     private func note(_ text: String, in id: UUID) { changeEdits(id) { $0.note(text) } }

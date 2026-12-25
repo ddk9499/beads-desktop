@@ -191,6 +191,7 @@ not simply show the first line.
   that could not be sent. Its help text says which, with the first line of the error. The mark goes away when the
   messages are closed and sending works again.
 - **Quitting with pending edits** is allowed: they are saved on disk and sent after the next launch **[call]**.
+  Edits that were pushed but not synced yet are saved as well, so that the next sync doesn't announce them as news.
 - **Removing a project with pending edits** asks first, because they would be lost.
 
 The user's own edits produce no notifications and no "changed" highlight.

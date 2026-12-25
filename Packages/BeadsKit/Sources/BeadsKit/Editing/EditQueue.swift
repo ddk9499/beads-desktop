@@ -6,16 +6,32 @@ public struct EditNotice: Identifiable, Hashable, Sendable {
     public init(id: UUID = UUID(), text: String) { self.id = id; self.text = text }
 }
 
+/// What a restart of the app must not forget.
+public struct StoredEdits: Equatable, Sendable {
+    /// Not known to be on the remote.
+    public var waiting: [PendingEdit]
+    /// On the remote but not in the shown snapshot yet. Without them the next sync would take the user's own changes for
+    /// somebody else's.
+    public var saved: [IssueEdit]
+
+    public init(waiting: [PendingEdit] = [], saved: [IssueEdit] = []) {
+        self.waiting = waiting
+        self.saved = saved
+    }
+
+    public var isEmpty: Bool { waiting.isEmpty && saved.isEmpty }
+}
+
 /// Pending edits of one project and everything the UI shows about them. A value type without I/O: the app
-/// drives it and persists `waiting`.
+/// drives it and persists `stored`.
 public struct EditQueue: Sendable {
     private static let firstRetryDelay: TimeInterval = 30
     private static let longestRetryDelay: TimeInterval = 600
 
-    /// Not known to be on the remote; persisted.
+    /// Not known to be on the remote.
     public private(set) var waiting: [PendingEdit]
-    /// On the remote but not in the shown snapshot yet; memory only.
-    public private(set) var saved: [IssueEdit] = []
+    /// On the remote but not in the shown snapshot yet.
+    public private(set) var saved: [IssueEdit]
     public private(set) var notices: [EditNotice] = []
     /// Ids handed out by `beginSend` and not finished; non-empty while a send is running.
     public private(set) var inFlight: Set<UUID> = []
@@ -25,8 +41,12 @@ public struct EditQueue: Sendable {
     /// Failed sends in a row; sets the delay before the next one.
     private var failureCount = 0
 
-    public init(waiting: [PendingEdit] = []) { self.waiting = waiting }
+    public init(_ stored: StoredEdits = StoredEdits()) {
+        waiting = stored.waiting
+        saved = stored.saved
+    }
 
+    public var stored: StoredEdits { StoredEdits(waiting: waiting, saved: saved) }
     public var isSending: Bool { !inFlight.isEmpty }
     /// Edits to show on top of the snapshot, oldest first.
     public var overlay: [IssueEdit] { saved + waiting.map(\.edit) }
@@ -125,20 +145,23 @@ public struct PendingEditsStore: Sendable {
 
     /// Read first, so that a file of another version is not judged by this version's shape.
     private struct Header: Decodable { let version: Int }
-    private struct File: Codable { let version: Int; let edits: [PendingEdit] }
+    /// `saved` came later. The version stayed: another one would make older versions of the app set the file aside and
+    /// tell the user that edits were not sent.
+    private struct File: Codable { let version: Int; let edits: [PendingEdit]; let saved: [IssueEdit]? }
 
     let url: URL
     public init(projectDir: URL) { url = projectDir.appending(path: "pending-edits.json") }
 
     /// A file this version can't read is set aside rather than overwritten by the next `save`, and reported
     /// once by throwing `UnreadableEditsFile`, so that the user learns about the edits in it.
-    public func load() throws -> [PendingEdit] {
-        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+    public func load() throws -> StoredEdits {
+        guard FileManager.default.fileExists(atPath: url.path) else { return StoredEdits() }
         do {
             let data = try Data(contentsOf: url)
             let decoder = JSONDecoder()
             if try decoder.decode(Header.self, from: data).version == Self.version {
-                return try decoder.decode(File.self, from: data).edits
+                let file = try decoder.decode(File.self, from: data)
+                return StoredEdits(waiting: file.edits, saved: file.saved ?? [])
             }
         } catch {
             // Damaged: set aside below, like a file of another version.
@@ -149,13 +172,13 @@ public struct PendingEditsStore: Sendable {
         throw UnreadableEditsFile(keptAs: rename(url.path, aside.path) == 0 ? aside : url)
     }
 
-    public func save(_ edits: [PendingEdit]) throws {
+    public func save(_ edits: StoredEdits) throws {
         let fm = FileManager.default
         guard !edits.isEmpty else {
             do { try fm.removeItem(at: url) } catch CocoaError.fileNoSuchFile {}
             return
         }
-        let data = try JSONEncoder().encode(File(version: Self.version, edits: edits))
+        let data = try JSONEncoder().encode(File(version: Self.version, edits: edits.waiting, saved: edits.saved))
         // Written next to the target and renamed over it: atomic. Created with its mode, so never readable by others.
         let staging = url.appendingPathExtension("tmp")
         try? fm.removeItem(at: staging)
