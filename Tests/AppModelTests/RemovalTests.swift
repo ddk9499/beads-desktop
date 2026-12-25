@@ -30,7 +30,7 @@ struct RemovalTests {
         #expect(app.model.projects.isEmpty)
     }
 
-    @Test func theFolderIsDeletedAfterARunningSync() async throws {
+    @Test func aRunningSyncIsStoppedBeforeTheFolderIsDeleted() async throws {
         let app = try TestApp(beads(issue("a")))
         try await app.launch()
         let gate = Gate()
@@ -45,7 +45,7 @@ struct RemovalTests {
 
         gate.open()
         try await until("the folder is deleted") { !app.hasFolder }
-        #expect(app.remote.events == [.syncBegan, .syncEnded, .folderRemoved])
+        #expect(app.remote.events == [.syncBegan, .syncCancelled, .folderRemoved])
         #expect(app.notifier.posted.isEmpty)
         expectNoTrace(in: app)
     }

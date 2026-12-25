@@ -23,7 +23,7 @@ final class Gate {
 @MainActor
 final class FakeRemote {
     enum Event: Equatable {
-        case syncBegan, syncEnded
+        case syncBegan, syncEnded, syncCancelled
         case sendBegan(edits: Int), pushed, sendEnded, sendCancelled
         case folderRemoved
     }
@@ -71,11 +71,15 @@ extension FakeRemote: ProjectSyncing {
         return (data, snapshotURL(commit))
     }
 
-    /// Like the real one it goes on to its end when the caller is cancelled.
+    /// Like the real one it stops when the caller is cancelled, but not at once: git needs a moment to end.
     func sync(_ project: Project) async throws -> SyncOutcome {
         events.append(.syncBegan)
         let found = data.at(commit)
         await syncGate?.pass()
+        guard !Task.isCancelled else {
+            events.append(.syncCancelled)
+            throw CancellationError()
+        }
         events.append(.syncEnded)
         if let syncProblem { throw syncProblem }
         if refusedKeys.contains(project.identity.privateKeyPath) { throw RemoteError.repositoryNotFound }

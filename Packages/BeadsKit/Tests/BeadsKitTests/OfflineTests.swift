@@ -257,6 +257,40 @@ enum Offline {
     }
 }
 
+@Suite struct SyncServiceTests {
+    /// The app cancels its own task when the user removes a project.
+    @Test func cancellingTheCallerStopsTheDownload() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = root.appending(path: "tool/git"), started = root.appending(path: "started")
+        try FileManager.default.createDirectory(at: git.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("""
+            #!/bin/sh
+            case "$*" in
+              ls-remote*) printf '%040d\\trefs/dolt/data\\n' 1 ;;
+              *" fetch "*) touch '\(started.path)'; exec sleep 10 ;;
+              *) exec /usr/bin/git "$@" ;;
+            esac
+
+            """.utf8).write(to: git)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: git.path)
+        let service = SyncService(env: ToolEnvironment(paths: env.paths, gitExecutable: git, doltExecutable: env.doltExecutable))
+        let project = Project(remote: RemoteURL(host: "localhost", owner: "o", repo: "r"), identity: SSHIdentity(privateKeyPath: nil))
+
+        let caller = Task { try await service.sync(project) }
+        try await waitForFile(started)
+        caller.cancel()
+        // A download that goes on to its end fails, too, but in another way: it brought nothing.
+        do {
+            _ = try await caller.value
+            Testing.Issue.record("the sync went on")
+        } catch ProcessError.cancelled {
+        } catch {
+            Testing.Issue.record("the sync went on: \(error)")
+        }
+    }
+}
+
 @Suite struct ProcessRunnerTests {
     let env = ["PATH": "/usr/bin:/bin"]
 
