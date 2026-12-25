@@ -769,6 +769,30 @@ private func waitForFile(_ file: URL) async throws {
         #expect(try FileManager.default.contentsOfDirectory(atPath: projectDir.path) == ["workspace"])
     }
 
+    /// Whatever words a tool finds for a passing problem, it costs no download. And a clone that is there but reported as
+    /// failed is not taken for a complete one.
+    @Test func nothingIsDeletedBeforeANewCloneIsThere() async throws {
+        let scene = try await Scene()
+        defer { scene.remove() }
+        let download = scene.copy.workspace.deletingLastPathComponent().appending(path: "workspace-clone")
+        try FileManager.default.copyItem(at: scene.copy.database, to: download)
+        let marks = [scene.copy.database, download].map { $0.appending(path: ".dolt/mark") }
+        for mark in marks { try Data().write(to: mark) }
+        let edits = [edit(scene.ids[0], .priority(0))]
+
+        let env = try scene.misbehaving(dolt: """
+            fetch*) echo 'fatal: words that nobody has seen' >&2; exit 1 ;;
+            clone*) "$tools/real-dolt" "$@"; echo 'fatal: words that nobody has seen' >&2; exit 1 ;;
+            """)
+        let failed = await scene.send(edits, with: scene.sender(env: env))
+        #expect(failed.report.asksToRetry && failed.report.outcomes.isEmpty, "\(failed.report)")
+        for mark in marks { #expect(FileManager.default.fileExists(atPath: mark.path)) }
+
+        let again = await scene.send(edits)
+        #expect(again.report == .allSaved(edits))
+        #expect(FileManager.default.fileExists(atPath: marks[0].path))
+    }
+
     /// Dolt adds about 0.1 MB for each send and cleans up only when told to.
     @Test(arguments: [false, true]) func compactsACopyThatHasGrown(whileCompactingFails fails: Bool) async throws {
         let scene = try await Scene()

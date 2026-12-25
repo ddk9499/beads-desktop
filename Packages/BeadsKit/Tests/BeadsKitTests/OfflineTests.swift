@@ -155,9 +155,22 @@ enum Offline {
         defer { try? FileManager.default.removeItem(at: root) }
         let db = try Offline.fixtureDatabase(in: root)
         let out = try await DoltClient(env: env).sandbox(for: db)
-            .run(URL(filePath: "/bin/sh"), ["-c", "date +%z"], environment: ["PATH": "/bin"], in: db, timeout: 10)
-        #expect(try out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == Offline.run("/bin/date", ["+%z"]))
+            .run(URL(filePath: "/bin/sh"), ["-c", "TZ=Asia/Tokyo date +%z; date +%z"], environment: ["PATH": "/bin"], in: db,
+                 timeout: 10)
+        // Tokyo, because on a machine in UTC the second line looks right without a time zone, too.
+        #expect(try out.stdoutString.split(separator: "\n").map(String.init) == ["+0900", Offline.run("/bin/date", ["+%z"])])
         #expect(out.stderrString == "")
+    }
+
+    /// The app may be started through a link, for example one in /Applications.
+    @Test func toolsBehindALinkWork() async throws {
+        let (real, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(in: root)
+        let link = root.appending(path: "helpers")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real.doltExecutable.deletingLastPathComponent())
+        let env = ToolEnvironment(paths: real.paths, doltExecutable: link.appending(path: "dolt"))
+        #expect(try await DoltClient(env: env).query(["SELECT 1 AS one"], in: db).count == 1)
     }
 }
 

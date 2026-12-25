@@ -39,8 +39,8 @@ struct Sandbox {
     /// Later rules win. Tools look at each parent of their folders, so the metadata of those (not the contents) is
     /// readable. A program can't start without reading `/`, which lists only the names in it.
     private func profile(temporaryDirectory: URL) -> String {
-        let writable = (writable + [temporaryDirectory]).map(Self.realPath)
-        let readable = writable + readable.map(Self.realPath) + Self.system + Self.settings
+        let writable = (writable + [temporaryDirectory]).map(\.realPath)
+        let readable = writable + readable.map(\.realPath) + Self.system + Self.settings
         // `/etc` and `/var` are links into `/private`.
         let parents = Set(readable.flatMap(Self.parents) + ["/etc", "/var"]).sorted()
         return """
@@ -57,7 +57,7 @@ struct Sandbox {
     }
 
     private func databaseRules(writable: [String]) -> String {
-        guard let database = database.map(Self.realPath) else { return "" }
+        guard let database = database.map(\.realPath) else { return "" }
         let store = "\(database)/.dolt"
         // Whoever can rename a folder above can put another one in its place.
         let folders = [store] + Self.parents(of: store).filter { folder in
@@ -79,16 +79,6 @@ struct Sandbox {
         }.joined(separator: " ")
     }
 
-    /// The path the kernel checks, also for something that does not exist yet. `URL.resolvingSymlinksInPath` drops a
-    /// leading `/private`, which a rule must have.
-    private static func realPath(_ url: URL) -> String {
-        guard let resolved = realpath(url.path, nil) else {
-            return URL(filePath: realPath(url.deletingLastPathComponent())).appending(path: url.lastPathComponent).path
-        }
-        defer { free(resolved) }
-        return String(cString: resolved)
-    }
-
     private static func parents(of path: String) -> [String] {
         var parents: [String] = []
         var url = URL(filePath: path)
@@ -97,5 +87,17 @@ struct Sandbox {
             parents.append(url.path)
         }
         return parents
+    }
+}
+
+extension URL {
+    /// The path the kernel checks, also for something that does not exist yet. `resolvingSymlinksInPath` drops a leading
+    /// `/private`, which a rule must have.
+    var realPath: String {
+        guard let resolved = realpath(path, nil) else {
+            return URL(filePath: deletingLastPathComponent().realPath).appending(path: lastPathComponent).path
+        }
+        defer { free(resolved) }
+        return String(cString: resolved)
     }
 }

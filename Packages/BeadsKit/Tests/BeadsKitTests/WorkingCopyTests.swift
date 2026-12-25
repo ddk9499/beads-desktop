@@ -204,6 +204,7 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
 
     @Test(arguments: [
         (spinner + "To git+ssh://git@h/o/r.git\n ! [rejected]            main -> main (non-fast-forward)\nerror: failed to push some refs\n", WorkingCopyError.rejected),
+        (spinner + "To git+ssh://git@h/o/r.git\n ! [rejected]            main -> main (stale info)\nerror: failed to push some refs\n", WorkingCopyError.rejected),
         (spinner + "error: push failed\ncause: unknown push error; ERROR: Permission to o/r.git denied to u.\(unreachable)", .readOnly(.noWriteAccess)),
         (spinner + "ERROR: The key you are authenticating with has been marked as read only.\(unreachable)", .readOnly(.noWriteAccess)),
         (spinner + "ERROR: This repository was archived so it is read-only.\(unreachable)", .readOnly(.noWriteAccess)),
@@ -220,7 +221,7 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
     ])
     func otherPushFailures(_ cause: String, _ start: String) throws {
         let failure = DoltFailure(command: "push", output: Self.spinner + cause + Self.unreachable + "hint: dolt does not support prompts\n")
-        #expect(failure.isRemoteTrouble)
+        #expect(failure.hasOutsideCause)
         guard case let .failed(text) = failure.pushError else {
             Testing.Issue.record("unexpected \(failure.pushError)")
             return
@@ -233,14 +234,18 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
 
     /// A connection that broke off in the middle ends with other words than one that was never made.
     @Test(arguments: ["fatal: the remote end hung up unexpectedly", "fatal: early EOF\nfatal: fetch-pack: invalid index-pack output",
-                      "fetch-pack: unexpected disconnect while reading sideband packet", " ! [remote rejected] main (hook declined)"])
-    func aBrokenConnectionIsRemoteTrouble(_ output: String) {
-        #expect(DoltFailure(command: "push", output: output).isRemoteTrouble)
+                      "fetch-pack: unexpected disconnect while reading sideband packet", " ! [remote rejected] main (hook declined)",
+                      "fatal: expected flush after ref listing", "fatal: remote error: upload-pack: not our ref",
+                      "ssh: connect to host h port 22: Operation timed out",
+                      "xcrun: error: invalid active developer path (/x), missing xcrun at: /x/usr/bin/xcrun",
+                      "You have not agreed to the Xcode license agreements. Please run 'sudo xcodebuild -license'"])
+    func gitTheConnectionAndTheRemoteAreOutsideCauses(_ output: String) {
+        #expect(DoltFailure(command: "push", output: output).hasOutsideCause)
     }
 
     @Test(arguments: ["corrupt manifest", "error: unable to write loose object file: Permission denied"])
-    func aBrokenCopyIsNotRemoteTrouble(_ output: String) {
-        #expect(!DoltFailure(command: "fetch", output: output).isRemoteTrouble)
+    func aBrokenCopyIsNoOutsideCause(_ output: String) {
+        #expect(!DoltFailure(command: "fetch", output: output).hasOutsideCause)
     }
 }
 

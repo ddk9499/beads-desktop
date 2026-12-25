@@ -76,11 +76,11 @@ public struct WorkingCopy: Sendable {
         do {
             // Without the branch name dolt succeeds even if the remote's data is gone, and the next push would publish
             // it again.
-            try await dolt("fetch", ["origin", "main"], in: database)
+            try await dolt("fetch", ["origin", "main"], in: database, timeout: Self.downloadTimeout)
             try await hardReset(database, to: Self.remoteMain)
             try await finish()
             return true
-        } catch let failure as DoltFailure where failure.isRemoteTrouble {
+        } catch let failure as DoltFailure where failure.hasOutsideCause {
             throw failure
         } catch let error as WorkingCopyError {
             throw error
@@ -104,20 +104,27 @@ public struct WorkingCopy: Sendable {
 
     /// `bd init --remote` could clone as well, but it needs the network and may upgrade the schema. So `bd` makes an
     /// empty workspace, and the database in it is replaced by a clone made with `dolt`.
+    ///
+    /// An older copy or download stays until there is a new one: if they can't be updated, the reason may also be git or
+    /// the connection, and then the clone fails, too.
     private func clone() async throws {
         let bd = BdClient(env: env)
         try bd.executable()
         let fm = FileManager.default
-        for directory in [workspace, staging] { try? fm.removeItem(at: directory) }
+        try? fm.removeItem(at: staging)
         defer { try? fm.removeItem(at: staging) }
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
 
         // Before `bd init`, which takes seconds: offline this fails at once.
         if try await !update(download) {
-            try? fm.removeItem(at: download)
             let clone = staging.appending(path: "clone", directoryHint: .isDirectory)
-            // Long, because it may be big and can't be continued: stopped, it starts over.
-            try await dolt("clone", ["--branch=main", remote.url, clone.path], in: staging, timeout: 1800)
+            do {
+                try await dolt("clone", ["--branch=main", remote.url, clone.path], in: staging, timeout: Self.downloadTimeout)
+            } catch let failure as DoltFailure where failure.hasNoData {
+                delete()
+                throw failure
+            }
+            try? fm.removeItem(at: download)
             try fm.moveItem(at: clone, to: download)
         }
         let fresh = staging.appending(path: "workspace", directoryHint: .isDirectory)
@@ -126,6 +133,7 @@ public struct WorkingCopy: Sendable {
         try fm.removeItem(at: BdClient.database(in: fresh))
         try fm.moveItem(at: download, to: BdClient.database(in: fresh))
         try await adoptProjectID(in: fresh)
+        try? fm.removeItem(at: workspace)
         try fm.moveItem(at: fresh, to: workspace)
     }
 
@@ -169,7 +177,7 @@ public struct WorkingCopy: Sendable {
             do {
                 try await dolt("push", ["origin", "main"], in: database)
             } catch let failure as DoltFailure {
-                if case .failed = failure.pushError, !failure.isRemoteTrouble { delete() }
+                if case .failed = failure.pushError, !failure.hasOutsideCause { delete() }
                 throw failure.pushError
             }
         }
@@ -280,6 +288,9 @@ public struct WorkingCopy: Sendable {
     }
 
     // MARK: - Running dolt
+
+    /// Long, because a database may be big, and a stopped download starts over.
+    private static let downloadTimeout: TimeInterval = 1800
 
     /// Runs a dolt command that talks to the remote, with the project's key like every `git` call. No sandbox: ssh needs
     /// the network, the key and the shared connection.
@@ -501,24 +512,31 @@ struct DoltFailure: Error {
             .joined(separator: "\n")
     }
 
-    /// The remote could not be reached, refused, or the connection broke off, so the local copy is not to blame.
-    var isRemoteTrouble: Bool {
-        // git ends every message about a connection that was never made with the first; the others are about one that was.
-        ["Could not read from remote repository", "the remote end hung up", "early EOF", "unexpected disconnect",
-         "[remote rejected]"].contains { output.contains($0) }
+    /// Git doesn't work, or the remote could not be reached, refused, or the connection broke off: the local copy is not to
+    /// blame.
+    var hasOutsideCause: Bool {
+        guard case .gitFailed = RemoteError.classify(stderr: output, command: command) else { return true }
+        // git ends every message about a connection that was never made with the first; the next ones are about one that was.
+        return ["Could not read from remote repository", "the remote end hung up", "early EOF", "unexpected disconnect",
+                "expected flush after ref listing", "[remote rejected]", "remote error:", "Xcode license"]
+            .contains { output.contains($0) }
     }
 
+    /// The remote was reached, and somebody removed the beads data there.
+    var hasNoData: Bool { output.contains("contains no Dolt data") }
+
     var error: WorkingCopyError {
-        if output.contains("contains no Dolt data") { return .failed(RemoteError.noBeadsData.description) }
+        if hasNoData { return .failed(RemoteError.noBeadsData.description) }
         let cause = RemoteError.classify(stderr: output, command: command)
         if case let .gitFailed(command, detail) = cause { return .failed("dolt \(command) failed.\n\(detail)") }
         return .failed(cause.description)
     }
 
-    /// The meaning of the failure if the command was a push. Substrings, most specific first: `isRemoteTrouble` holds
+    /// The meaning of the failure if the command was a push. Substrings, most specific first: `hasOutsideCause` holds
     /// for a refused write as well.
     var pushError: WorkingCopyError {
-        if output.contains("(non-fast-forward)") { return .rejected }
+        // The second: others were faster at each of dolt's own attempts.
+        if output.contains("(non-fast-forward)") || output.contains("(stale info)") { return .rejected }
         // GitHub's words for a user without write access, a read-only deploy key and an archived repository.
         let refusals = [/Permission to \S+ denied to/, /marked as read only/, /archived so it is read-only/]
         if refusals.contains(where: { output.contains($0) }) { return .readOnly(.noWriteAccess) }

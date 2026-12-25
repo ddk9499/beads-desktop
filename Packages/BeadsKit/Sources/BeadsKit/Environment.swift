@@ -100,8 +100,9 @@ public struct ToolEnvironment: Sendable {
         self.paths = paths
         self.gitExecutable = gitExecutable
         self.sshExecutable = sshExecutable
-        self.doltExecutable = doltExecutable
-        self.bdExecutable = bdExecutable
+        // The app may have been started through a link, which the sandbox of these two would not let them follow.
+        self.doltExecutable = URL(filePath: doltExecutable.realPath)
+        self.bdExecutable = bdExecutable.map { URL(filePath: $0.realPath) }
     }
 
     /// ssh options as argv (used directly for `ssh -T`, and joined into GIT_SSH_COMMAND for git).

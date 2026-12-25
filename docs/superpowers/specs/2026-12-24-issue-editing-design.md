@@ -238,8 +238,8 @@ had closed went back to in progress that way. Re-applying lets the app see the c
 For all pending edits of a project:
 
 1. **Refresh** the working copy with the bundled `dolt`: fetch and hard-reset to the remote's `main`, or clone if there
-   is no copy. A copy that cannot be refreshed is deleted and cloned again. A clone may take 30 minutes, the other
-   commands 10. A complete clone is kept if `bd init` fails after it, and the next try only fetches into it.
+   is no copy. A copy that cannot be refreshed is cloned again and replaced when the clone is complete: the reason
+   may also be git or the connection. A clone or a fetch may take 30 minutes, a push 10. A complete clone is kept if `bd init` fails after it, and the next try only fetches into it.
 2. **Check** with `dolt`, before any `bd` command runs, that beads tables are real tables, not views (the reader's
    rule), and that the schema version is the supported one. beads' own views `ready_issues` and `blocked_issues` are
    expected, with exactly the text `bd` gives them. If the check fails, stop: the project becomes read-only.
