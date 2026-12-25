@@ -292,6 +292,8 @@ struct CardView: View {
                     Text("\(progress.closed)/\(progress.total)").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
                 }
                 .controlSize(.small)
+                // As a text: combined with the rest, a progress bar would turn the card from a button into an indicator.
+                .accessibilityRepresentation { Text("\(progress.closed) of \(progress.total) closed") }
             }
             let blockers = board.blockers(of: issue)
             if !blockers.isEmpty, issue.status != "closed" {
