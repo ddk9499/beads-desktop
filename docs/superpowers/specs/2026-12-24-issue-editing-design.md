@@ -313,8 +313,10 @@ The database comes from an untrusted repository, and `bd` is a new program that 
   it: triggers, stored procedures, events, generated columns, and any expression default, CHECK constraint or view whose
   text is not one that `bd` 1.4.2 creates. This matters: a generated column with `LOAD_FILE('…')` made an ordinary edit
   publish a file from the user's Mac (reproduced).
-- As a second line, `bd`'s sandbox also denies reading the usual places for other people's files outside the home folder:
-  shared temporary folders except its own, `/Volumes`, `/Users`.
+- As a second line, `bd` and the `dolt` that reads the data can read only what they need: their own folders and program,
+  Apple's system folders and the time zone (dolt fills in dates in local time). `bd` gets the real git, found with
+  `xcrun --find git`, because `/usr/bin/git` looks for it in places that are closed. Amended after stage 1: at first only
+  the usual places for the user's files were closed.
 - What runs in the sandbox must not reach the unsandboxed `dolt` that follows. The git repository `dolt` keeps inside the
   database folder and the file with the push address are not writable from the sandbox, and the address is compared again
   before each push.

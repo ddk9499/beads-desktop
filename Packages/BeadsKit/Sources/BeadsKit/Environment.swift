@@ -91,8 +91,8 @@ public struct ToolEnvironment: Sendable {
     public let doltExecutable: URL
     /// The bundled `bd`; `nil` = not available, every project is read-only.
     public let bdExecutable: URL?
-    /// The user's home folder, which sandboxed tools can't read.
-    var home = URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+    /// Finds the git of Xcode or the Command Line Tools.
+    var xcrunExecutable = URL(filePath: "/usr/bin/xcrun")
 
     public init(paths: AppPaths, gitExecutable: URL = URL(filePath: "/usr/bin/git"),
                 sshExecutable: URL = URL(filePath: "/usr/bin/ssh"), doltExecutable: URL,

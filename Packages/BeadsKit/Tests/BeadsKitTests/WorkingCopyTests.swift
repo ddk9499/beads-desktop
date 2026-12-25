@@ -16,7 +16,10 @@ extension WorkingCopy {
     }
 
     /// The sandbox of `bd` while it edits this copy.
-    fileprivate func sandboxOfBd() throws -> Sandbox { try BdClient(env: env).sandbox(for: workspace, editing: database) }
+    fileprivate func sandboxOfBd() async throws -> Sandbox {
+        let bd = BdClient(env: env)
+        return try await bd.sandbox(for: workspace, editing: database, git: bd.gitTools())
+    }
 
     /// Runs a shell script the way code would run that took over the tool in this sandbox.
     fileprivate func run(_ script: String, inside sandbox: Sandbox) async throws -> String {
@@ -94,7 +97,8 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         try Data("secret".utf8).write(to: outside)
         // Folders can't be read as a file either way, but only the sandbox says "not permitted".
         for path in [outside.path, NSHomeDirectory(), "/Users/Shared", "/System/Volumes/Data/Users/Shared", "/Volumes",
-                     "/private/tmp", "/private/var/tmp", FileManager.default.temporaryDirectory.path] {
+                     "/private/tmp", "/private/var/tmp", FileManager.default.temporaryDirectory.path,
+                     "/private/etc/hosts", "/private/var/log", "/Library", "/Applications"] {
             #expect(await failure { try await copy.bd("update", "app-1", "--body-file=\(path)") }?
                 .contains("operation not permitted") == true, "\(path)")
         }
@@ -134,6 +138,25 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
             #expect(isRefusal && error == .failed(message), "\(error)")
         } catch let error as ProcessError {
             #expect(!isRefusal && error.description == message, "\(error)")
+        }
+    }
+
+    /// Xcode may be missing for a while, during its update for example. Edits wait for its git, but `bd` is not broken:
+    /// then the app would drop them. The second is what `xcrun` finds without developer tools.
+    @Test(arguments: ["echo 'xcrun: error: invalid active developer path' >&2; exit 1", "echo /usr/bin/git"])
+    func worksWithoutGitUntilAnEditNeedsIt(_ xcrun: String) async throws {
+        var (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        env.xcrunExecutable = root.appending(path: "xcrun")
+        try Data("#!/bin/sh\n\(xcrun)\n".utf8).write(to: env.xcrunExecutable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: env.xcrunExecutable.path)
+        let bd = BdClient(env: env)
+        #expect(try await bd.info().schema == schema)
+        do {
+            try await bd.run(BdStep(["info"]), actor: "app-user", in: env.paths.bdHome)
+            Testing.Issue.record("expected an error")
+        } catch let error as ProcessError {
+            #expect(error.description == "Failed to launch git: \(RemoteError.gitUnavailable.description)")
         }
     }
 
@@ -293,16 +316,13 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
 // MARK: - Working copy
 
 @Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns, .serialized) struct WorkingCopyTests {
-    /// Runs below a home folder, in a path with a space, as in `~/Library/Application Support`: only there do the
-    /// sandbox's rules for the home folder apply to the app's own files.
+    /// Runs in a path with a space, as in `~/Library/Application Support`.
     @Test func anEditReachesOtherAgents() async throws {
         let (shared, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
-        let home = root.appending(path: "home", directoryHint: .isDirectory)
-        let paths = AppPaths(root: home.appending(path: "Library/Application Support/app"), sshControlDir: shared.paths.sshControlDir)
+        let paths = AppPaths(root: root.appending(path: "Application Support/app"), sshControlDir: shared.paths.sshControlDir)
         try paths.prepare()
-        var env = ToolEnvironment(paths: paths, doltExecutable: shared.doltExecutable, bdExecutable: shared.bdExecutable)
-        env.home = home
+        let env = ToolEnvironment(paths: paths, doltExecutable: shared.doltExecutable, bdExecutable: shared.bdExecutable)
 
         let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
         let agent = try EditingFixtures.Agent(cloning: url, in: root, name: "alice")
@@ -459,7 +479,7 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
             mv "\(env.paths.doltRoot.path)/.dolt" moved && echo "BROKE move dolt's settings"
             echo done
             """
-        for sandbox in [try copy.sandboxOfBd(), DoltClient(env: env).sandbox(for: copy.database)] {
+        for sandbox in [try await copy.sandboxOfBd(), DoltClient(env: env).sandbox(for: copy.database)] {
             let output = try await copy.run(script, inside: sandbox)
             for line in ["can write to the store", "sees the repository", "done"] { #expect(output.contains(line), "\(output)") }
             #expect(!output.contains("BROKE"), "\(output)")

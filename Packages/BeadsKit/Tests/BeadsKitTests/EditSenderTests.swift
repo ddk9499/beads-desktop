@@ -630,6 +630,12 @@ private func waitForFile(_ file: URL) async throws {
         #expect(stillOffline.report.asksToRetry && stillOffline.report.outcomes.isEmpty, "\(stillOffline.report)")
 
         try FileManager.default.moveItem(at: hidden, to: repository)
+        var noGit = scene.env
+        noGit.xcrunExecutable = scene.root.appending(path: "xcrun")
+        try scene.writeScript("#!/bin/sh\nexit 1\n", to: noGit.xcrunExecutable)
+        let withoutGit = await scene.send(edits, with: scene.sender(env: noGit))
+        #expect(withoutGit.report.asksToRetry && withoutGit.report.outcomes == onlyLanded, "\(withoutGit.report)")
+
         // Fails like a refusal, but whatever it is asked.
         let brokenBd = try scene.misbehaving(bd: "*) echo 'Error: no way' >&2; exit 1 ;;")
         let broken = await scene.send(edits, with: scene.sender(env: brokenBd))

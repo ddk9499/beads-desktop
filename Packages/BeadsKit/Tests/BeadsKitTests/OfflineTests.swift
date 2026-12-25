@@ -125,21 +125,39 @@ enum Offline {
         }
     }
 
-    /// dolt runs sandboxed: no reading of files under the home folder outside the snapshot. `cat` stands in for dolt,
-    /// whose own `LOAD_FILE` refuses such files too, and a folder of the system for the home folder.
-    @Test func doltCannotReadHomeFiles() async throws {
-        var (env, root) = try Offline.makeEnv()
+    /// dolt runs sandboxed and reads only what it is given. `ls` stands in for it: dolt's own `LOAD_FILE` refuses files
+    /// outside the database too.
+    @Test func doltReadsOnlyWhatItIsGiven() async throws {
+        let (env, root) = try Offline.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
         let db = try Offline.fixtureDatabase(in: root)
-        func read(_ file: String, home: URL? = nil) async throws -> Bool {
-            if let home { env.home = home }
-            let out = try await DoltClient(env: env).sandbox(for: db)
-                .run(URL(filePath: "/bin/cat"), [file], environment: [:], in: db, timeout: 10)
-            return out.status == 0
+        func look(at path: String) async throws -> ProcessOutput {
+            try await DoltClient(env: env).sandbox(for: db)
+                .run(URL(filePath: "/bin/ls"), [path], environment: [:], in: db, timeout: 10)
         }
-        #expect(try await read("/usr/share/dict/README"))
-        #expect(try await !read("/usr/share/dict/README", home: URL(filePath: "/usr/share/dict")))
-        #expect(try await read(db.appending(path: ".dolt/repo_state.json").path, home: root))
+        for path in [db.path, env.paths.doltRoot.path, env.doltExecutable.path, "/usr/share/dict"] {
+            let out = try await look(at: path)
+            #expect(out.status == 0, "\(path): \(out.stderrString)")
+        }
+        // Open to everybody on this Mac, and none of them is named in the sandbox's rules.
+        for path in ["/private/etc/hosts", "/etc/hosts", "/private/var/log", "/Library", "/Applications", "/Users", "/Volumes",
+                     "/private/tmp", NSHomeDirectory(), root.path] {
+            try #require(FileManager.default.isReadableFile(atPath: path), "\(path)")
+            let out = try await look(at: path)
+            #expect(out.stderrString.contains("Operation not permitted"), "\(path): \(out.stdoutString)")
+        }
+    }
+
+    /// Without the time zone, dates that the database fills in would be hours off from those of `bd` in a terminal. And the
+    /// first line that a tool writes to stderr is shown to the user as the reason of an error.
+    @Test func theSandboxKnowsTheTimeZoneAndTheShell() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(in: root)
+        let out = try await DoltClient(env: env).sandbox(for: db)
+            .run(URL(filePath: "/bin/sh"), ["-c", "date +%z"], environment: ["PATH": "/bin"], in: db, timeout: 10)
+        #expect(try out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines) == Offline.run("/bin/date", ["+%z"]))
+        #expect(out.stderrString == "")
     }
 }
 

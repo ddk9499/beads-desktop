@@ -225,9 +225,10 @@ Data from the remote is untrusted:
 - tree entries are validated (plain files only, strict names, size/count limits, known manifest format);
 - only base tables are read — if a beads table is replaced by a SQL VIEW (code dolt would run) the snapshot is refused;
 - reading with `dolt` and every `bd` command run under `sandbox-exec`: no network, writes only to the app's own
-  snapshot or working copy and private config folders, no reads in `/Users`, `/Volumes` and shared temporary folders
-  except the paths they need; collected output is capped and runaway processes are killed (SIGTERM → SIGKILL). Only
-  `git` and `dolt` clone, fetch and push reach the remote;
+  snapshot or working copy and private config folders. They can read only those, macOS itself (system programs and
+  libraries, the time zone), their own program and, for `bd`, the git of Xcode or the Command Line Tools; everything else
+  on the Mac is closed. Collected output is capped and runaway processes are killed (SIGTERM → SIGKILL). Only `git` and
+  `dolt` clone, fetch and push reach the remote, and these run without a sandbox;
 - `bd` gets a cleared environment and a private `HOME`. Before it opens the working copy, all SQL that `bd` itself does
   not create is refused: views, triggers, procedures, events, generated columns, expression defaults, expression indexes
   and CHECK constraints, and also nonlocal tables (they live on another branch). Such a project is read-only;
