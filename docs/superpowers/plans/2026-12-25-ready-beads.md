@@ -63,9 +63,10 @@ again if the file is missing. Checked in a Debug build.
 - Compaction: `CALL DOLT_GC()` in the existing SQL sandbox, after a push, when the files directly in `.dolt/noms` exceed
   10 MB. Measured over 200 sends with 500 issues: 0.13 MB for each send alone, 0.27 MB with another agent pushing; a
   compaction took 0.3 s and left 5.7 of 17 MB. Dolt cleans its git cache of the remote once a day by itself.
-- A clone may take longer than a fetch or a push: its own, longer limit.
+- A clone or a fetch may take longer than a push: 30 minutes instead of 10.
 - A clone that is complete survives a failing `bd init` and is brought up to date at the next try, not downloaded again.
 - A push that fails for a local reason leads to a new clone at the next try; a failure of the network or a refusal doesn't.
+- An old copy is deleted only when the new clone is there.
 - "Nothing to push" compares with the remote's `main`, not with the start of the round.
 
 ### Task 7 (`bdi`): Databases started by old versions of bd
