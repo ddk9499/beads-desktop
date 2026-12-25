@@ -164,36 +164,40 @@ final class AppModel {
     func addProject(address: String, keyPath: String?) async throws -> Project {
         let remote = try RemoteURL.parse(address)
         if let existing = projects.first(where: { $0.remote == remote }) {
-            changeKey(of: existing.id, to: keyPath)
+            try changeKey(of: existing.id, to: keyPath)
             return existing
         }
         let project = Project(remote: remote, identity: SSHIdentity(privateKeyPath: keyPath))
-        projects.append(project)
+        try save(projects + [project])
         edits[project.id] = EditQueue()
-        try save()
         Task { await sync(project.id) }
         return project
     }
 
     /// Uses another SSH key from now on, and tries again what the old one may not have been allowed to do.
-    func changeKey(of id: UUID, to keyPath: String?) {
+    func changeKey(of id: UUID, to keyPath: String?) throws {
         let identity = SSHIdentity(privateKeyPath: keyPath)
         guard let project = project(id), project.identity != identity else { return }
-        update(id) { $0.identity = identity }
+        try update(id) { $0.identity = identity }
         if lockedProjects[id] == .noWriteAccess { lockedProjects[id] = nil }
         retryEdits(id)
         startFreshSync(id)
     }
 
     /// Removes the project from the list now; its running sync and send are cancelled and awaited before its
-    /// data folder is deleted, so nothing is recreated afterwards.
+    /// data folder is deleted, so nothing is recreated afterwards. If the list can't be saved, everything stays as it is.
     func removeProject(_ id: UUID) {
-        projects.removeAll { $0.id == id }
+        guard let project = project(id) else { return }
+        do {
+            try save(projects.filter { $0.id != id })
+        } catch {
+            note("\(project.displayName) was not removed. \(error)", in: id)
+            return
+        }
         states[id] = nil
         recentChanges[id] = nil
         lastSync[id] = nil
         scheduler.forget(id)
-        try? save()
         let running = syncTasks[id]
         running?.cancel()
         let sending = forgetEdits(id)
@@ -277,7 +281,8 @@ final class AppModel {
                 let previous = state(of: id).data
                 let waiting = edits[id]?.waiting.map(\.edit) ?? []
                 // Before the edits in it are forgotten: the next start shows this snapshot, or the older one with the edits.
-                update(id) {
+                // If it can't be saved, this sync has failed, and the next one finds the same snapshot again.
+                try update(id) {
                     $0.lastCommit = data.commit
                     $0.lastRefID = refID
                 }
@@ -356,16 +361,25 @@ final class AppModel {
     // MARK: - Persistence
 
     /// Applies a change and writes projects.json only if something actually changed.
-    func update(_ id: UUID, _ change: (inout Project) -> Void) {
+    func update(_ id: UUID, _ change: (inout Project) -> Void) throws {
         guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
-        var copy = projects[i]
-        change(&copy)
-        guard copy != projects[i] else { return }
-        projects[i] = copy
-        try? save()
+        var changed = projects
+        change(&changed[i])
+        guard changed != projects else { return }
+        try save(changed)
     }
 
-    private func save() throws { try projectsFile?.save(projects) }
+    /// The only way to change the list. What can't be saved is not done either, so the app never works with a list that
+    /// the next start doesn't know.
+    private func save(_ changed: [Project]) throws {
+        do { try projectsFile?.save(changed) } catch { throw UnsavedProjects(reason: error.localizedDescription) }
+        projects = changed
+    }
+}
+
+struct UnsavedProjects: Error, CustomStringConvertible {
+    let reason: String
+    var description: String { "The list of projects can't be saved on this Mac. \(reason)" }
 }
 
 private extension Result where Failure == Error {

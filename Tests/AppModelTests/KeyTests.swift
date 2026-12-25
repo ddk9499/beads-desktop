@@ -16,7 +16,7 @@ struct KeyTests {
         #expect(!app.isEditable)
         app.remote.forgetEvents()
 
-        app.model.changeKey(of: app.id, to: key)
+        try app.model.changeKey(of: app.id, to: key)
         #expect(app.isEditable)
         try await until("the project is synced") { app.remote.events == [.syncBegan, .syncEnded] && app.isIdle }
 
@@ -38,7 +38,7 @@ struct KeyTests {
         try await app.edit("a", .priority(0)).finished()
         try await until("the send runs") { app.remote.events == [.sendBegan(edits: 1)] }
 
-        app.model.changeKey(of: app.id, to: key)
+        try app.model.changeKey(of: app.id, to: key)
         gate.open()
         try await app.settle()
         #expect(app.remote.data.issues[0].priority == 0)
@@ -56,7 +56,7 @@ struct KeyTests {
         try await until("the sync runs") { app.remote.events == [.syncBegan] }
 
         app.remote.syncGate = new
-        app.model.changeKey(of: app.id, to: key)
+        try app.model.changeKey(of: app.id, to: key)
         old.open()
         try await until("another sync runs") { app.remote.events == [.syncBegan, .syncEnded, .syncBegan] }
         #expect(app.model.state(of: app.id).error == nil)
@@ -73,7 +73,7 @@ struct KeyTests {
         try await app.edit("a", .priority(0)).finished()
         try await until("the send fails") { app.queue.failure != nil && app.isIdle }
 
-        app.model.changeKey(of: app.id, to: key)
+        try app.model.changeKey(of: app.id, to: key)
         try await app.settle()
         #expect(app.remote.data.issues[0].priority == 0)
         #expect(app.queue.failure == nil)
@@ -87,7 +87,7 @@ struct KeyTests {
         try await app.edit("a", .priority(0)).finished()
         try await until("the edit is dropped") { app.notices.count == 1 && app.isIdle }
 
-        app.model.changeKey(of: app.id, to: key)
+        try app.model.changeKey(of: app.id, to: key)
         try await app.settle()
         #expect(!app.isEditable)
     }

@@ -61,7 +61,17 @@ final class TestApp {
         model = AppModel(services: services)
     }
 
-    deinit { try? FileManager.default.removeItem(at: folder) }
+    deinit {
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Whether `projects.json` can be written. The projects' own folders always can.
+    var canSaveProjects = true {
+        didSet {
+            try! FileManager.default.setAttributes([.posixPermissions: canSaveProjects ? 0o700 : 0o500], ofItemAtPath: folder.path)
+        }
+    }
 
     /// Starts the app and waits until it shows the project and has nothing left to do.
     func launch() async throws {

@@ -136,16 +136,14 @@ struct ProjectSheet: View {
     }
 
     private func finish() {
-        if let project {
-            model.changeKey(of: project.id, to: keyPath)
-            onDone(project.id)
-            dismiss()
-            return
-        }
         Task {
             do {
-                let project = try await model.addProject(address: address, keyPath: keyPath)
-                onDone(project.id)
+                if let project {
+                    try model.changeKey(of: project.id, to: keyPath)
+                    onDone(project.id)
+                } else {
+                    onDone(try await model.addProject(address: address, keyPath: keyPath).id)
+                }
                 dismiss()
             } catch { self.error = "\(error)" }
         }

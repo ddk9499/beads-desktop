@@ -170,25 +170,23 @@ extension AppModel {
 
     // MARK: - The user's name
 
-    /// Finds the user's name for a project that has none yet. `false` if the user cancelled.
+    /// Finds the user's name for a project that has none yet. `false` if it still has none.
     private func settleName(for id: UUID, asking dialogs: EditDialogs) async -> Bool {
         guard let data = states[id]?.data else { return false }
         if let name = ActorName.automatic(candidate: nameCandidate, in: data) {
-            useName(name, in: id)
-            return true
+            return useName(name, in: id)
         }
         return await askName(for: id, asking: dialogs)
     }
 
-    /// Asks which name to use in a project; also opened from the sidebar. `false` if the user cancelled.
+    /// Asks which name to use in a project; also opened from the sidebar. `false` if there is no new name.
     @discardableResult
     func askName(for id: UUID, asking dialogs: EditDialogs) async -> Bool {
         guard let project = project(id) else { return false }
         let name = await dialogs.askName(project: project, choices: states[id]?.data.map(ActorName.namesInUse) ?? [],
                                          suggestion: project.actorName ?? nameCandidate ?? "")
         guard let name else { return false }
-        useName(name, in: id)
-        return true
+        return useName(name, in: id)
     }
 
     private var nameCandidate: String? {
@@ -197,9 +195,16 @@ extension AppModel {
         return gitName
     }
 
-    private func useName(_ name: String, in id: UUID) {
-        update(id) { $0.actorName = name }
+    /// `false` if it can't be saved; a notice says so.
+    private func useName(_ name: String, in id: UUID) -> Bool {
+        do {
+            try update(id) { $0.actorName = name }
+        } catch {
+            note("Your name was not changed. \(error)", in: id)
+            return false
+        }
         services.defaults.set(name, forKey: SettingsKeys.lastActorName)
+        return true
     }
 
     // MARK: - The queue
@@ -230,7 +235,7 @@ extension AppModel {
         changeEdits(id, rebuildsBoard: false) { $0.synced(Set(saved.map(\.id))) }
     }
 
-    private func note(_ text: String, in id: UUID) { changeEdits(id) { $0.note(text) } }
+    func note(_ text: String, in id: UUID) { changeEdits(id) { $0.note(text) } }
 
     func dismissNotice(_ notice: UUID, in id: UUID) { changeEdits(id) { $0.dismissNotice(notice) } }
 
