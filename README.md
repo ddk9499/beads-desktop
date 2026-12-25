@@ -46,7 +46,8 @@ the app cannot tell you from your own agents and does not ask before changing wh
 read-only; see beads'
 [upgrading guide](https://github.com/gastownhall/beads/blob/main/docs/getting-started/upgrading.md). A project whose
 database contains SQL that `bd` did not create (a trigger, for example) is read-only too, because an edit could run it.
-The inspector shows the reason. The app never upgrades a schema and never merges.
+The app learns that with the first edit after each start; the edit is dropped with a message. The inspector shows why a
+project is read-only. The app never upgrades a schema and never merges.
 
 ## Build
 

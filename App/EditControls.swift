@@ -323,8 +323,8 @@ private struct EditPromptField: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(prompt.title(issue)).font(.headline)
             HStack {
-                // Its own `onSubmit` for the Return key: inside a `searchable` view a text field without one submits the
-                // search, and a default button never hears of it.
+                // Its own `onSubmit` for the Return key, instead of a default button: inside a `searchable` view Return in a
+                // popover's text field did not reach that.
                 TextField(prompt.placeholder, text: $text).onSubmit(submit)
                 Button(prompt.verb, action: submit)
                     .buttonStyle(.borderedProminent)
