@@ -584,17 +584,41 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         try await copy.inspect(schema: schema)
     }
 
+    /// Half a clone must not look like a workspace or a finished download.
+    @Test func aCloneStoppedWhileItDownloadsLeavesNothing() async throws {
+        let (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First"])
+        // A local clone is over in less than a second. This one never is.
+        let tool = root.appending(path: "tool/dolt"), started = root.appending(path: "started")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("""
+            #!/bin/sh
+            [ "$1" = clone ] || exit 1
+            mkdir -p "$4/.dolt/noms" && echo garbage > "$4/.dolt/noms/manifest" && touch '\(started.path)'
+            exec sleep 60
+
+            """.utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        let hanging = ToolEnvironment(paths: env.paths, doltExecutable: tool, bdExecutable: env.bdExecutable)
+
+        let stopped = Task { try await WorkingCopy(of: url, env: hanging, root: root).refresh() }
+        try await waitForFile(started)
+        stopped.cancel()
+        await #expect(throws: WorkingCopyError.failed("dolt was cancelled")) { try await stopped.value }
+        let copy = WorkingCopy(of: url, env: env, root: root)
+        let projectDir = copy.workspace.deletingLastPathComponent()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: projectDir.path) == [])
+
+        try await copy.refresh()
+        #expect(try await copy.issue(ids[0])?.title == "First")
+    }
+
     @Test func aDamagedCopyIsClonedAgainAndAnUnreachableRemoteKeepsIt() async throws {
         let (env, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
         let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
         let copy = WorkingCopy(of: url, env: env, root: root)
-        // A clone stopped half-way must not look like a workspace.
-        let stopped = Task { try await copy.refresh() }
-        try await Task.sleep(for: .seconds(1))
-        stopped.cancel()
-        await #expect(throws: WorkingCopyError.self) { try await stopped.value }
-        #expect(!FileManager.default.fileExists(atPath: copy.workspace.path))
 
         // What a quit in the middle and a broken copy leave behind.
         let projectDir = copy.workspace.deletingLastPathComponent()
