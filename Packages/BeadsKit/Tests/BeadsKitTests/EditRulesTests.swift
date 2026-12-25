@@ -473,8 +473,6 @@ private enum Fixture {
                              .openBlocker("bd-3")]),
          "bd-12 changed in the meantime: alice is working on it; blocked by bd-3, bd-7; "
             + "1 child is still open: bd-4. Your change was not applied."),
-        (.projectReadOnly(.noWriteAccess),
-         "bd-12: your change was not saved. Read-only: your SSH key has no write access to this repository."),
     ])
     func dropped(reason: EditDropReason, text: String) {
         #expect(EditMessages.dropped(Self.edit, reason) == text)

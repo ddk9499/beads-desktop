@@ -105,7 +105,6 @@ public enum EditDropReason: Hashable, Sendable {
     case refusedByBd(String)
     /// The command succeeded but the value is not there.
     case notWritten
-    case projectReadOnly(ReadOnlyReason)
 }
 
 public enum EditOutcome: Hashable, Sendable {

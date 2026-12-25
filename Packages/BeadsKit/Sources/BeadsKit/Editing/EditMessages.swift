@@ -14,7 +14,6 @@ public enum EditMessages {
             "\(id) changed in the meantime: \(phrases(reasons).map(\.text).joined(separator: "; ")). \(notApplied)"
         case .refusedByBd(let text): "\(id): beads refused the change: \(text)"
         case .notWritten: "\(id): beads did not apply the change."
-        case .projectReadOnly(let why): "\(id): your change was not saved. \(readOnly(why))"
         }
     }
 
