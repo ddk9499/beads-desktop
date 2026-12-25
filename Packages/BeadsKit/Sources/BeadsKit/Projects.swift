@@ -10,6 +10,8 @@ public struct Project: Identifiable, Hashable, Codable, Sendable {
     public var lastCommit: String?
     /// Raw id of the ref when it was fetched (differs from `lastCommit` for annotated tags).
     public var lastRefID: String?
+    /// The user's name in beads for this project; `nil` until the first edit.
+    public var actorName: String?
     public let addedAt: Date
 
     public init(id: UUID = UUID(), remote: RemoteURL, identity: SSHIdentity, customName: String? = nil) {
@@ -68,15 +70,20 @@ public struct SSHProbe: Sendable {
 
     /// Which account the key logs in as, e.g. GitHub's "Hi <login>! You've successfully authenticated".
     /// Matters when one machine has keys for several GitHub accounts.
-    public func account(host: String, user: String = "git", identity: SSHIdentity) async throws -> String {
+    public func account(on remote: RemoteURL, identity: SSHIdentity) async throws -> String {
+        let port = remote.port.map { ["-p", "\($0)"] } ?? []
         let out = try await ProcessRunner.run(
-            env.sshExecutable, env.sshOptions(identity, host: host) + ["-T", "--", "\(user)@\(host)"],
-            environment: env.gitEnvironment(identity, host: host), timeout: 30
+            env.sshExecutable,
+            env.sshOptions(identity, host: remote.host) + port + ["-T", "--", "\(remote.user)@\(remote.host)"],
+            environment: env.gitEnvironment(identity, host: remote.host), timeout: 30
         )
         let text = out.stderrString + out.stdoutString
-        if let range = text.range(of: #"Hi ([A-Za-z0-9_.-]+)!"#, options: .regularExpression) {
-            return String(text[range].dropFirst(3).dropLast())
-        }
+        if let account = Self.account(in: text) { return account }
         throw RemoteError.classify(stderr: text, command: "ssh")
+    }
+
+    /// Knows the greetings of GitHub, Gitea with Forgejo, and GitLab. Gitea says "Hi there!" to a key without an account.
+    static func account(in greeting: String) -> String? {
+        greeting.firstMatch(of: /(?:Hi there, |Hi (?!there!)|Welcome to GitLab, @)([A-Za-z0-9_.-]+)!/).map { String($0.1) }
     }
 }

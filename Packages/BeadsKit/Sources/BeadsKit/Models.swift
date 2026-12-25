@@ -21,6 +21,23 @@ public struct Issue: Identifiable, Hashable, Codable, Sendable {
         case createdAt = "created_at", updatedAt = "updated_at", closedAt = "closed_at"
     }
 
+    public init(id: String, title: String, status: String, priority: Int, issueType: String, assignee: String? = nil,
+                owner: String? = nil, createdBy: String? = nil, createdAt: Date? = nil, updatedAt: Date? = nil,
+                closedAt: Date? = nil, pinned: Bool = false) {
+        self.id = id
+        self.title = title
+        self.status = status
+        self.priority = priority
+        self.issueType = issueType
+        self.assignee = assignee
+        self.owner = owner
+        self.createdBy = createdBy
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.closedAt = closedAt
+        self.pinned = pinned
+    }
+
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
@@ -58,6 +75,11 @@ public struct Label: Hashable, Codable, Sendable {
     public let label: String
 
     enum CodingKeys: String, CodingKey { case issueID = "issue_id", label }
+
+    public init(issueID: String, label: String) {
+        self.issueID = issueID
+        self.label = label
+    }
 }
 
 public struct CustomStatus: Hashable, Codable, Sendable {
@@ -94,9 +116,12 @@ public struct BeadsData: Sendable {
     public let tables: Set<String>
     /// Rows that failed to decode and were skipped.
     public let skippedRows: Int
+    /// Ids of issues that wait for another project (`external:`): `bd` checks it, the board cannot name it.
+    public let externallyBlocked: Set<String>
 
     public init(commit: String, schemaVersion: Int, issues: [Issue], dependencies: [Dependency], labels: [Label],
-                customStatuses: [CustomStatus], tables: Set<String> = [], skippedRows: Int = 0) {
+                customStatuses: [CustomStatus], tables: Set<String> = [], skippedRows: Int = 0,
+                externallyBlocked: Set<String> = []) {
         self.commit = commit
         self.schemaVersion = schemaVersion
         self.issues = issues
@@ -105,6 +130,7 @@ public struct BeadsData: Sendable {
         self.customStatuses = customStatuses
         self.tables = tables
         self.skippedRows = skippedRows
+        self.externallyBlocked = externallyBlocked
     }
 }
 

@@ -1,5 +1,6 @@
 .DS_Store
 /Vendor/dolt/
+/Vendor/bd/
 /build/
 DerivedData/
 *.xcodeproj/

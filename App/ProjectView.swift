@@ -28,6 +28,7 @@ enum ProjectMode: String, CaseIterable, Identifiable {
 /// Detail column for a selected project: Board / List / Epics / Focus + filters + inspector.
 struct ProjectView: View {
     @Environment(AppModel.self) private var model
+    @Environment(EditDialogs.self) private var dialogs
     let projectID: UUID
     @State private var selection: String?
     @State private var filter = IssueFilter()
@@ -89,6 +90,7 @@ struct ProjectView: View {
             }
         }
         .environment(\.recentChanges, model.recentChanges[projectID] ?? [:])
+        .environment(\.issueEditing, model.editing(projectID, asking: dialogs))
         .onChange(of: projectID) { selection = nil }
         .onChange(of: model.focusRequest, initial: true) {
             // A notification click for this project: open the issue.
@@ -114,6 +116,15 @@ struct ProjectView: View {
     private func content(_ board: BoardIndex, _ issues: [Issue]) -> some View {
         VStack(spacing: 0) {
             if let error = model.state(of: projectID).error { ErrorBanner(message: error) }
+            if let queue = model.edits[projectID] {
+                if let failure = queue.failure {
+                    UnsentBanner(count: queue.waiting.count, failure: failure, isSending: queue.isSending,
+                                 retry: { model.retryEdits(projectID) }, discard: { model.discardEdits(projectID) })
+                }
+                if !queue.notices.isEmpty {
+                    NoticesBar(notices: queue.notices) { model.dismissNotice($0, in: projectID) }
+                }
+            }
             if filter.activeCount > 0 || filter.showArchived {
                 ActiveFiltersBar(filter: $filter, shown: issues.count, total: board.data.issues.count)
                 Divider()
@@ -183,6 +194,9 @@ struct ProjectView: View {
         case let .newerThanTested(v): parts.append("schema \(v) is newer than tested")
         case let .olderThanTested(v): parts.append("schema \(v) is older than tested")
         }
+        if let waiting = model.edits[projectID]?.waiting.count, waiting > 0 {
+            parts.append(waiting == 1 ? "sending 1 change…" : "sending \(waiting) changes…")
+        }
         if state.isSyncing { parts.append("syncing…") }
         else if let at = model.lastSync[projectID] { parts.append("synced \(at.relative)") }
         return parts.joined(separator: " · ")
@@ -204,6 +218,84 @@ struct ErrorBanner: View {
         }
         .padding(.horizontal, 12).padding(.vertical, 6)
         .background(.orange.opacity(0.12))
+    }
+}
+
+/// Edits that could not be sent. They are retried on their own; the buttons are for impatience and regret.
+struct UnsentBanner: View {
+    let count: Int
+    let failure: String
+    let isSending: Bool
+    let retry: () -> Void
+    let discard: () -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "arrow.up.circle.badge.clock").foregroundStyle(.orange)
+            Text(EditMessages.notSent(count, because: failure, inFull: expanded))
+                .font(.caption).textSelection(.enabled)
+                .lineLimit(expanded ? nil : 1)
+            Spacer()
+            Button(expanded ? "Less" : "Details") { expanded.toggle() }.buttonStyle(.link).font(.caption)
+            // What is being sent may already be on the remote: nothing to discard until the result is known.
+            Group {
+                Button("Retry", action: retry)
+                Button("Discard", role: .destructive, action: discard)
+            }
+            .controlSize(.small)
+            .disabled(isSending)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .background(.orange.opacity(0.12))
+    }
+}
+
+/// What happened to edits that were not applied, newest first.
+struct NoticesBar: View {
+    private static let shownAtOnce = 3
+
+    let notices: [EditNotice]
+    let dismiss: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(notices.reversed().prefix(Self.shownAtOnce)) { notice in
+                NoticeRow(text: notice.text) { dismiss(notice.id) }
+            }
+            if notices.count > Self.shownAtOnce {
+                Text("and \(notices.count - Self.shownAtOnce) more").font(.caption).foregroundStyle(.secondary)
+                    .padding(.leading, 24)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.blue.opacity(0.10))
+    }
+}
+
+private struct NoticeRow: View {
+    /// A notice about many dropped edits has a line for each; the rest is behind "Details".
+    private static let shownLines = 4
+
+    let text: String
+    let dismiss: () -> Void
+    @State private var expanded = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "info.circle.fill").foregroundStyle(.blue)
+            Text(text)
+                .font(.caption).textSelection(.enabled)
+                .lineLimit(expanded ? nil : Self.shownLines)
+            Spacer()
+            if text.split(separator: "\n").count > Self.shownLines {
+                Button(expanded ? "Less" : "Details") { expanded.toggle() }.buttonStyle(.link).font(.caption)
+            }
+            Button(action: dismiss) { Image(systemName: "xmark") }
+                .buttonStyle(.borderless).controlSize(.small)
+                .help("Dismiss").accessibilityLabel("Dismiss")
+        }
     }
 }
 

@@ -32,7 +32,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// Last authorization problem, shown in Settings (nil when fine).
     private(set) var authorizationError: String?
 
+    #if DEBUG
+    /// Debug-only: with `-debugNoNotifications YES` nothing is posted and macOS is not asked for permission on its own,
+    /// so a scripted copy with its own bundle id shows no system prompt. "Allow Notifications…" in Settings still asks.
+    private var isMuted: Bool { UserDefaults.standard.bool(forKey: "debugNoNotifications") }
+    #endif
+
     func requestAuthorizationIfNeeded() async {
+        #if DEBUG
+        guard !isMuted else { return }
+        #endif
         let settings = await center.notificationSettings()
         log("authorization status: \(settings.authorizationStatus.rawValue)")
         guard settings.authorizationStatus == .notDetermined else { return }
@@ -65,6 +74,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let relevant = changes.filter { enabled.contains($0.kind) }
         #if DEBUG
         FileHandle.standardError.write(Data("[notifier] \(project.displayName): \(changes.map(\.summary)) → notify \(relevant.count)\n".utf8))
+        guard !isMuted else { return }
         #endif
         guard !relevant.isEmpty else { return }
 

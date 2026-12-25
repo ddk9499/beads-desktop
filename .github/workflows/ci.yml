@@ -19,13 +19,16 @@ concurrency:
 jobs:
   test:
     name: Tests and build
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Fetch pinned dolt
         run: ./scripts/fetch-dolt.sh
+
+      - name: Fetch pinned bd
+        run: ./scripts/fetch-bd.sh
 
       - name: Tests (unit + offline; network tests are skipped without BEADS_IT_* secrets)
         working-directory: Packages/BeadsKit
@@ -34,10 +37,15 @@ jobs:
           LIBDISPATCH_COOPERATIVE_POOL_STRICT: "1"
         run: swift test
 
-      - name: Debug build
+      - name: Debug build (the app and the tests of its model)
         run: |
           xcodebuild -version
           brew install xcodegen
           xcodegen generate --quiet
           xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
-            -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build -quiet
+            -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build-for-testing -quiet
+
+      - name: Tests of the app model
+        run: |
+          xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath build/DerivedData test-without-building

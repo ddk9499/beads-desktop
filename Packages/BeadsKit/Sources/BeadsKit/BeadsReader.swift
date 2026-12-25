@@ -50,6 +50,7 @@ public struct BeadsReader: Sendable {
         let probe = try await dolt.query([
             "SELECT LOWER(table_name) AS c, table_type AS t FROM information_schema.tables WHERE table_schema = DATABASE()",
             "SELECT LOWER(column_name) AS c FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'issues'",
+            "SELECT LOWER(column_name) AS c FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'dependencies'",
         ], in: snapshot)
         let decoder = Self.decoder()
         struct TableRow: Decodable { let c: String; let t: String }
@@ -62,6 +63,7 @@ public struct BeadsReader: Sendable {
         let tables = Set(tableRows.map(\.c)).intersection(Self.knownTables)
         let columns = Set(try decoder.decode([Name].self, from: probe[1]).map(\.c))
         guard tables.contains("issues"), columns.contains("id") else { throw ReadError.noIssuesTable }
+        let dependencyColumns = Set(try decoder.decode([Name].self, from: probe[2]).map(\.c))
 
         // Pass 2: the data, from base tables only.
         let select = Self.issueColumns.filter(columns.contains).joined(separator: ", ")
@@ -71,6 +73,8 @@ public struct BeadsReader: Sendable {
         if columns.contains("is_template") { filters.append("COALESCE(is_template, 0) = 0") }
 
         let empty = "SELECT 1 AS skip FROM dual WHERE 1 = 0"
+        let blocking = BoardIndex.blockingTypes.subtracting([Dependency.parentChild]).sorted()
+            .map { "'\($0)'" }.joined(separator: ", ")
         let results = try await dolt.query([
             tables.contains("schema_migrations") ? "SELECT COALESCE(MAX(version), 0) AS v FROM schema_migrations" : empty,
             "SELECT \(select) FROM issues WHERE \(filters.joined(separator: " AND "))",
@@ -80,6 +84,10 @@ public struct BeadsReader: Sendable {
                 """ : empty,
             tables.contains("labels") ? "SELECT issue_id, label FROM labels" : empty,
             tables.contains("custom_statuses") ? "SELECT name, category FROM custom_statuses" : empty,
+            dependencyColumns.contains("depends_on_external") ? """
+                SELECT issue_id AS c FROM dependencies
+                WHERE depends_on_external <> '' AND type IN (\(blocking))
+                """ : empty,
         ], in: snapshot)
 
         // Lossy: one malformed row must not take down the whole board.
@@ -87,6 +95,7 @@ public struct BeadsReader: Sendable {
         let deps = try Self.lossy(Dependency.self, results[2], decoder)
         let labels = try Self.lossy(Label.self, results[3], decoder)
         let statuses = try Self.lossy(CustomStatus.self, results[4], decoder)
+        let external = try Self.lossy(Name.self, results[5], decoder)
         return BeadsData(
             commit: commit,
             schemaVersion: (try? decoder.decode([Version].self, from: results[0]).first?.v) ?? 0,
@@ -95,7 +104,8 @@ public struct BeadsReader: Sendable {
             labels: labels.rows,
             customStatuses: statuses.rows,
             tables: tables,
-            skippedRows: issues.skipped + deps.skipped + labels.skipped + statuses.skipped
+            skippedRows: issues.skipped + deps.skipped + labels.skipped + statuses.skipped + external.skipped,
+            externallyBlocked: Set(external.rows.map(\.c))
         )
     }
 

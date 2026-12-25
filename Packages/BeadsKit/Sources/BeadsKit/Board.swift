@@ -37,6 +37,8 @@ public struct BoardIndex: Sendable {
     public let labelOptions: [String]
     /// Sorted assignees, with `IssueFilter.unassigned` first when some issue has none.
     public let assigneeOptions: [String]
+    /// `ActorName.namesInUse`: creators and assignees.
+    let people: Set<String>
 
     public init(_ data: BeadsData) {
         self.data = data
@@ -62,6 +64,7 @@ public struct BoardIndex: Sendable {
         let keys = Set(data.issues.map(IssueFilter.assigneeKey))
         let named = keys.subtracting([IssueFilter.unassigned]).sorted()
         assigneeOptions = keys.contains(IssueFilter.unassigned) ? [IssueFilter.unassigned] + named : named
+        people = Set(ActorName.namesInUse(data))
     }
 
     // MARK: - Queries
@@ -86,6 +89,14 @@ public struct BoardIndex: Sendable {
 
     public func children(of id: String) -> [Issue] {
         (dependents[id] ?? []).filter { $0.type == Dependency.parentChild }.compactMap { issuesByID[$0.issueID] }
+    }
+
+    /// Whether `bd` would hold this issue back for something the board does not show: another project, or a child
+    /// the reader leaves out (template, ephemeral, unreadable row).
+    public func hasUnshownObstacle(_ issue: Issue) -> Bool {
+        data.externallyBlocked.contains(issue.id) || (dependents[issue.id] ?? []).contains {
+            $0.type == Dependency.parentChild && issuesByID[$0.issueID] == nil
+        }
     }
 
     /// Closed / total children, `nil` when the issue has no children.

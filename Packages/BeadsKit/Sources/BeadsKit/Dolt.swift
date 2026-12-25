@@ -28,9 +28,8 @@ public struct DoltClient: Sendable {
     /// dolt prints one `{"rows": [...]}` object per statement, each on its own line.
     public func query(_ statements: [String], in database: URL) async throws -> [Data] {
         let sql = statements.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "; \n")) }.joined(separator: ";\n") + ";"
-        let out = try await ProcessRunner.run(env.doltExecutable, ["sql", "-r", "json", "-q", sql],
-                                              environment: env.doltEnvironment(), currentDirectory: database, timeout: 120,
-                                              sandboxProfile: Self.sandboxProfile(database: database, env: env))
+        let out = try await sandbox(for: database).run(env.doltExecutable, ["sql", "-r", "json", "-q", sql],
+                                                       environment: env.doltEnvironment(), in: database, timeout: 120)
         guard out.status == 0 else {
             throw DoltError.queryFailed(out.stderrString.trimmingCharacters(in: .whitespacesAndNewlines))
         }
@@ -41,24 +40,12 @@ public struct DoltClient: Sendable {
         return results
     }
 
-    /// The database comes from an untrusted repository, so dolt runs with no network, may write only to the
-    /// snapshot and its own config root, and may read nothing under the home folder except those and itself.
-    static func sandboxProfile(database: URL, env: ToolEnvironment) -> String {
-        func lit(_ url: URL) -> String {
-            let path = url.resolvingSymlinksInPath().path
-            return "\"" + path.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
-        }
-        let home = URL(filePath: NSHomeDirectory())
-        let db = lit(database), root = lit(env.paths.doltRoot), tool = lit(env.doltExecutable.deletingLastPathComponent())
-        return """
-        (version 1)
-        (allow default)
-        (deny network*)
-        (deny file-write*)
-        (allow file-write* (subpath \(db)) (subpath \(root)) (literal "/dev/null") (subpath "/private/var/folders"))
-        (deny file-read* (subpath \(lit(home))))
-        (allow file-read* (literal \(lit(home))) (subpath \(db)) (subpath \(root)) (subpath \(tool)))
-        """
+    /// The database comes from an untrusted repository. In its own settings dolt must write one folder, even with metrics
+    /// disabled; the rest would also apply to the commands that run without a sandbox.
+    func sandbox(for database: URL) -> Sandbox {
+        Sandbox(writable: [database, env.paths.doltRoot.appending(path: ".dolt/eventsData")],
+                readable: [env.doltExecutable.deletingLastPathComponent(), env.paths.doltRoot],
+                database: database)
     }
 
     /// Extracts the `rows` array of each result object as standalone JSON.

@@ -6,7 +6,7 @@ import UserNotifications
 /// when the window is closed or when macOS restores the app without one.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel()
+    let model = AppModel(services: .live)
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Must be set before launch finishes to receive the click that launched the app.
@@ -61,6 +61,9 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @SceneStorage("selectedProject") private var selectionRaw: String?
     @State private var showingAdd = false
+    /// The project whose SSH key the user wants to change.
+    @State private var keyProject: Project?
+    @State private var dialogs = EditDialogs()
 
     private var selection: Binding<UUID?> {
         Binding(get: { selectionRaw.flatMap(UUID.init(uuidString:)) }, set: { selectionRaw = $0?.uuidString })
@@ -71,14 +74,19 @@ struct RootView: View {
             List(selection: selection) {
                 Section("Projects") {
                     ForEach(model.projects) { project in
-                        ProjectRow(project: project, state: model.state(of: project.id)).tag(project.id)
+                        ProjectRow(project: project, state: model.state(of: project.id),
+                                   editsMark: model.edits[project.id].flatMap(EditMessages.sidebarMark)).tag(project.id)
                             .contextMenu {
                                 Button("Refresh") { Task { await model.sync(project.id) } }
                                 if let url = project.remote.webURL {
                                     Link("Open on \(project.remote.host)", destination: url)
                                 }
+                                Button("Name in beads…") { Task { await model.askName(for: project.id, asking: dialogs) } }
+                                Button("SSH key…") { keyProject = project }
                                 Divider()
-                                Button("Remove", role: .destructive) { model.removeProject(project.id) }
+                                Button("Remove", role: .destructive) {
+                                    Task { await model.removeProject(project.id, asking: dialogs) }
+                                }
                             }
                     }
                 }
@@ -111,8 +119,13 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $showingAdd) {
-            AddProjectSheet { selection.wrappedValue = $0 }
+            ProjectSheet { selection.wrappedValue = $0 }
         }
+        .sheet(item: $keyProject) { ProjectSheet(changingKeyOf: $0) }
+        .environment(dialogs)
+        .presenting(dialogs)
+        .onChange(of: model.projects.map(\.id)) { _, ids in dialogs.cancelAll(except: Set(ids)) }
+        .onDisappear { dialogs.cancelAll() }
         .onChange(of: model.focusRequest) {
             // Notification click: switch to its project; ProjectView then opens the issue.
             if let request = model.focusRequest, model.project(request.project) != nil {
@@ -134,6 +147,8 @@ struct RootView: View {
 struct ProjectRow: View {
     let project: Project
     let state: AppModel.ProjectState
+    /// What there is to look at about the user's own edits. A mark of its own: a sync neither hides nor settles it.
+    let editsMark: String?
 
     var body: some View {
         HStack {
@@ -142,6 +157,10 @@ struct ProjectRow: View {
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if let editsMark {
+                Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(.orange)
+                    .help(editsMark).accessibilityLabel(editsMark)
+            }
             if state.isSyncing {
                 ProgressView().controlSize(.small)
             } else if state.error != nil {

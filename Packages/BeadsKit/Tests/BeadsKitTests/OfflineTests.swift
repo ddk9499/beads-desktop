@@ -60,7 +60,7 @@ enum Offline {
     }
 }
 
-@Suite(.enabled(if: Offline.hasDolt), .serialized) struct ReaderFixtureTests {
+@Suite(.enabled(if: Offline.hasDolt), .toolTurns, .serialized) struct ReaderFixtureTests {
     @Test(arguments: [66, 74]) func readsFixture(schema: Int) async throws {
         let (env, root) = try Offline.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -79,6 +79,40 @@ enum Offline {
         #expect(!detail.comments.isEmpty)
     }
 
+    /// `bd` also checks dependencies on other projects, which name no issue the board could show.
+    @Test(arguments: [66, 74]) func reportsExternalBlockers(schema: Int) async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(schema: schema, in: root)
+        _ = try Offline.run(env.doltExecutable.path, ["sql", "-q", """
+            INSERT INTO dependencies (id, issue_id, type, created_by, depends_on_external) VALUES
+            (UUID(), 'spk-v6u', 'blocks', 't', 'external:other:capability'),
+            (UUID(), 'spk-ywt', 'related', 't', 'external:other:note')
+            """], in: db)
+        let data = try await BeadsReader(dolt: DoltClient(env: env)).read(snapshot: db, commit: "external")
+        #expect(data.externallyBlocked == ["spk-v6u"])
+        #expect(data.dependencies.count == 1)
+        #expect(data.skippedRows == 0)
+        #expect(BoardIndex(data).columns["spk-v6u"] == .inProgress)
+    }
+
+    @Test func readsSchemaWithoutExternalDependencies() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(in: root)
+        _ = try Offline.run(env.doltExecutable.path, ["sql", "-q", """
+            CREATE TABLE d (issue_id varchar(255), depends_on_issue_id varchar(255), type varchar(32));
+            INSERT INTO d SELECT issue_id, depends_on_issue_id, type FROM dependencies;
+            DROP TABLE dependencies;
+            RENAME TABLE d TO dependencies
+            """], in: db)
+        let columns = try Offline.run(env.doltExecutable.path, ["sql", "-q", "DESCRIBE dependencies"], in: db)
+        #expect(columns.contains("issue_id") && !columns.contains("depends_on_external"))
+        let data = try await BeadsReader(dolt: DoltClient(env: env)).read(snapshot: db, commit: "old")
+        #expect(data.externallyBlocked.isEmpty)
+        #expect(data.dependencies.count == 1)
+    }
+
     /// A repository that replaces `issues` with a VIEW would make dolt run its SQL: refuse instead.
     @Test func refusesViewsInPlaceOfTables() async throws {
         let (env, root) = try Offline.makeEnv()
@@ -91,16 +125,52 @@ enum Offline {
         }
     }
 
-    /// dolt runs sandboxed: no reading of files under the home folder outside the snapshot.
-    @Test func doltCannotReadHomeFiles() async throws {
+    /// dolt runs sandboxed and reads only what it is given. `ls` stands in for it: dolt's own `LOAD_FILE` refuses files
+    /// outside the database too.
+    @Test func doltReadsOnlyWhatItIsGiven() async throws {
         let (env, root) = try Offline.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
         let db = try Offline.fixtureDatabase(in: root)
-        let secret = URL(filePath: NSHomeDirectory()).appending(path: ".beadskit-sandbox-probe-\(getpid())")
-        try Data("secret".utf8).write(to: secret)
-        defer { try? FileManager.default.removeItem(at: secret) }
-        let rows = try await DoltClient(env: env).query(["SELECT LOAD_FILE('\(secret.path)') AS f"], in: db)
-        #expect(!String(decoding: rows[0], as: UTF8.self).contains("secret"))
+        func look(at path: String) async throws -> ProcessOutput {
+            try await DoltClient(env: env).sandbox(for: db)
+                .run(URL(filePath: "/bin/ls"), [path], environment: [:], in: db, timeout: 10)
+        }
+        for path in [db.path, env.paths.doltRoot.path, env.doltExecutable.path, "/usr/share/dict"] {
+            let out = try await look(at: path)
+            #expect(out.status == 0, "\(path): \(out.stderrString)")
+        }
+        // Open to everybody on this Mac, and none of them is named in the sandbox's rules.
+        for path in ["/private/etc/hosts", "/etc/hosts", "/private/var/log", "/Library", "/Applications", "/Users", "/Volumes",
+                     "/private/tmp", NSHomeDirectory(), root.path] {
+            try #require(FileManager.default.isReadableFile(atPath: path), "\(path)")
+            let out = try await look(at: path)
+            #expect(out.stderrString.contains("Operation not permitted"), "\(path): \(out.stdoutString)")
+        }
+    }
+
+    /// Without the time zone, dates that the database fills in would be hours off from those of `bd` in a terminal. And the
+    /// first line that a tool writes to stderr is shown to the user as the reason of an error.
+    @Test func theSandboxKnowsTheTimeZoneAndTheShell() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(in: root)
+        let out = try await DoltClient(env: env).sandbox(for: db)
+            .run(URL(filePath: "/bin/sh"), ["-c", "TZ=Asia/Tokyo date +%z; date +%z"], environment: ["PATH": "/bin"], in: db,
+                 timeout: 10)
+        // Tokyo, because on a machine in UTC the second line looks right without a time zone, too.
+        #expect(try out.stdoutString.split(separator: "\n").map(String.init) == ["+0900", Offline.run("/bin/date", ["+%z"])])
+        #expect(out.stderrString == "")
+    }
+
+    /// The app may be started through a link, for example one in /Applications.
+    @Test func toolsBehindALinkWork() async throws {
+        let (real, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(in: root)
+        let link = root.appending(path: "helpers")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real.doltExecutable.deletingLastPathComponent())
+        let env = ToolEnvironment(paths: real.paths, doltExecutable: link.appending(path: "dolt"))
+        #expect(try await DoltClient(env: env).query(["SELECT 1 AS one"], in: db).count == 1)
     }
 }
 
@@ -187,6 +257,40 @@ enum Offline {
     }
 }
 
+@Suite struct SyncServiceTests {
+    /// The app cancels its own task when the user removes a project.
+    @Test func cancellingTheCallerStopsTheDownload() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let git = root.appending(path: "tool/git"), started = root.appending(path: "started")
+        try FileManager.default.createDirectory(at: git.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("""
+            #!/bin/sh
+            case "$*" in
+              ls-remote*) printf '%040d\\trefs/dolt/data\\n' 1 ;;
+              *" fetch "*) touch '\(started.path)'; exec sleep 10 ;;
+              *) exec /usr/bin/git "$@" ;;
+            esac
+
+            """.utf8).write(to: git)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: git.path)
+        let service = SyncService(env: ToolEnvironment(paths: env.paths, gitExecutable: git, doltExecutable: env.doltExecutable))
+        let project = Project(remote: RemoteURL(host: "localhost", owner: "o", repo: "r"), identity: SSHIdentity(privateKeyPath: nil))
+
+        let caller = Task { try await service.sync(project) }
+        try await waitForFile(started)
+        caller.cancel()
+        // A download that goes on to its end fails, too, but in another way: it brought nothing.
+        do {
+            _ = try await caller.value
+            Testing.Issue.record("the sync went on")
+        } catch ProcessError.cancelled {
+        } catch {
+            Testing.Issue.record("the sync went on: \(error)")
+        }
+    }
+}
+
 @Suite struct ProcessRunnerTests {
     let env = ["PATH": "/usr/bin:/bin"]
 
@@ -194,6 +298,17 @@ enum Offline {
         await #expect(throws: ProcessError.self) {
             _ = try await ProcessRunner.run(URL(filePath: "/bin/sleep"), ["10"], environment: env, timeout: 0.5)
         }
+    }
+
+    /// Whoever reads the exit status must not take a crash for an answer.
+    @Test func aSignalIsNotAnExitStatus() async throws {
+        do {
+            _ = try await ProcessRunner.run(URL(filePath: "/bin/sh"), ["-c", "kill -TERM $$"], environment: env)
+            Testing.Issue.record("expected an error")
+        } catch let ProcessError.killed(executable, signal) {
+            #expect(executable == "sh" && signal == SIGTERM)
+        }
+        #expect(try await ProcessRunner.run(URL(filePath: "/bin/sh"), ["-c", "exit 15"], environment: env).status == 15)
     }
 
     @Test func outputLimitKills() async {
@@ -222,6 +337,30 @@ enum Offline {
         let out = try await ProcessRunner.run(URL(filePath: "/usr/bin/touch"), ["/private/tmp/bk-sandbox-deny/x"],
                                               environment: env, sandboxProfile: profile)
         #expect(out.status != 0)
+    }
+}
+
+@Suite struct SSHProbeTests {
+    @Test(.enabled(if: LoopbackSSH.isAvailable)) func asksTheServerOnItsOwnPort() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let server = try LoopbackSSH(serving: root.appending(path: "none.git"), in: root)
+        defer { server.stop() }
+        try server.trust(in: env)
+        #expect(try await SSHProbe(env: env).account(on: server.remote, identity: server.identity) == "u")
+        #expect(server.loginCount == 1)
+    }
+
+    /// Servers on a port of their own are rarely GitHub.
+    @Test(arguments: [
+        ("Hi octo-cat! You've successfully authenticated, but GitHub does not provide shell access.", "octo-cat"),
+        ("Hi there, ann.b! You've successfully authenticated with the key named mac, but Gitea does not provide shell access.", "ann.b"),
+        ("Welcome to GitLab, @ann_b!", "ann_b"),
+        ("Welcome to GitLab, Anonymous!", nil),
+        ("Hi there! You've successfully authenticated with an SSH deploy key.", nil),
+        ("git@example.com: Permission denied (publickey).", nil),
+    ]) func findsTheAccountInTheGreeting(greeting: String, account: String?) {
+        #expect(SSHProbe.account(in: greeting) == account)
     }
 }
 
