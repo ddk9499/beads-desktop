@@ -88,6 +88,13 @@ private enum Fixture {
         #expect(EditRules.assigneeOptions(board, for: Fixture.issue(), me: nil) == ["bot", "carol", "me"])
     }
 
+    @Test func assigneeOptionsAreSortedAsPeopleDoIt() {
+        let names: [String] = ["Zoe", "claude", "Ann", "agent10", "agent9"]
+        let others = names.map { Fixture.issue(id: "of-\($0)", createdBy: $0) }
+        let board = Fixture.board(Fixture.issue(), others: others)
+        #expect(EditRules.assigneeOptions(board, for: Fixture.issue(), me: nil) == ["agent9", "agent10", "Ann", "claude", "Zoe"])
+    }
+
     /// Otherwise the menu would show no checkmark.
     @Test func assigneeOptionsKeepTheCurrentOne() {
         let issue = Fixture.issue(assignee: " dan ", createdBy: "ann")

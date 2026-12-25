@@ -32,7 +32,8 @@ struct ProjectSheet: View {
 
     /// Whether the repository is in the list with another key than the picked one.
     private var changesKey: Bool {
-        let existing = project ?? model.projects.first { $0.remote == parsedRemote }
+        // As it is now: another window may have changed the key since this sheet was opened.
+        let existing = model.projects.first { $0.id == project?.id || $0.remote == parsedRemote }
         return existing.map { $0.identity.privateKeyPath != keyPath } ?? false
     }
 

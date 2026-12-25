@@ -213,8 +213,8 @@ extension AppModel {
         if queue.stored != before.stored, let env {
             do {
                 try PendingEditsStore(projectDir: env.paths.projectDir(id)).save(queue.stored)
-            } catch where queue.waiting == before.waiting {
-                // Only edits that are on the remote are out of date in the file: the next start shows them until its sync.
+            } catch where queue.waiting == before.waiting.filter({ !queue.saved.contains($0.edit) }) {
+                // Only edits that are on the remote are out of date in the file: the next start finds that out.
             } catch {
                 // Said once, not after every step of a send.
                 let text = "Unsent changes can't be stored on this Mac and are lost if you quit now. \(error.localizedDescription)"

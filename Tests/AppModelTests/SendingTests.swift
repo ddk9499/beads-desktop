@@ -209,6 +209,23 @@ struct SendingTests {
         #expect(app.notices.first?.hasPrefix("Unsent changes can't be stored on this Mac") == true)
     }
 
+    /// Once it is on the remote, nothing is lost by quitting.
+    @Test func aFullDiskIsNoNewsAfterTheEditWasSent() async throws {
+        let app = try TestApp(beads(issue("a")))
+        try await app.launch()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: app.projectFolder.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: app.projectFolder.path) }
+        let gate = Gate()
+        app.remote.pushedGate = gate
+        try await app.edit("a", .priority(0)).finished()
+        try await until("the push arrives") { app.remote.events.last == .pushed }
+        app.queue.notices.forEach { app.model.dismissNotice($0.id, in: app.id) }
+
+        gate.open()
+        try await app.settle()
+        #expect(app.notices.isEmpty)
+    }
+
     /// The discarded edit is still in the file and would be sent after the next start: not something to be silent about.
     @Test func anEditThatCannotBeRemovedFromTheDiskIsReported() async throws {
         let app = try await appWithAFailedSend()
