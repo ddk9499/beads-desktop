@@ -54,7 +54,7 @@ project is read-only. The app never upgrades a schema and never merges.
 
 ## Build
 
-Requires Xcode 26+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
+Requires Xcode 27+, [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```sh
 ./scripts/fetch-dolt.sh          # pinned dolt 2.8.4 → Vendor/dolt/dolt (checksum-verified, gitignored)
@@ -79,7 +79,7 @@ A Release build started any other way (Xcode UI, plain `xcodebuild -configuratio
 
 **GitHub Actions (main way, free for this public repo):** Actions → **Release** → Run workflow with a new tag such
 as `v0.2.0` (or `gh workflow run release.yml -f tag=v0.2.0`). The workflow (`.github/workflows/release.yml`,
-`macos-26` runner) checks the tag, imports your signing certificate into a temporary keychain, builds the DMG with
+`xcode-27` runner) checks the tag, imports your signing certificate into a temporary keychain, builds the DMG with
 `scripts/build-release.sh --dmg` (version = tag without `v`, build number = run number, Team ID verified), creates
 the tag on the built commit and a GitHub Release with `BeadsDesktop-<version>.dmg` and its `.sha256`, then deletes the
 keychain. Repository secrets it needs:
@@ -178,6 +178,9 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 `.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests and a Debug build on every pull
 request to `main` and every push to `main`. "Tests and build" is a required status check for merging into `main`.
 Dolt-update PRs (opened by a bot, which doesn't trigger workflows) start it themselves.
+
+All macOS jobs use GitHub's macOS 27 image (label `xcode-27`) with its default Xcode. The app also supports macOS 26,
+but nothing in CI tests it there: check a release on macOS 26 by hand.
 
 ## Tests
 

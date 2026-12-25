@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   release:
-    runs-on: macos-26 # Apple silicon, Xcode 26 (macOS 26 SDK, Icon Composer icons)
+    runs-on: xcode-27 # macOS 27, Apple silicon, Xcode 27 (macOS 27 SDK, Icon Composer icons)
     timeout-minutes: 45
     env:
       # Inputs go through env, never interpolated into scripts.
