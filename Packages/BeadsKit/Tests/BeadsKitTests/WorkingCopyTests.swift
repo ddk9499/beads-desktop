@@ -329,6 +329,26 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
 // MARK: - Working copy
 
 @Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns, .serialized) struct WorkingCopyTests {
+    /// A home folder that was moved to another volume, for example. The sandbox knows only real paths.
+    @Test func theDataFolderMayBeBehindALink() async throws {
+        let (shared, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let real = root.appending(path: "real"), link = root.appending(path: "link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let paths = AppPaths(root: link.appending(path: "app"), sshControlDir: shared.paths.sshControlDir)
+        try paths.prepare()
+        let env = ToolEnvironment(paths: paths, doltExecutable: shared.doltExecutable, bdExecutable: shared.bdExecutable)
+
+        let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First"])
+        let copy = WorkingCopy(env: env, projectDir: paths.projectDir(UUID()),
+                               remote: DoltRemote(url: url, host: "localhost", identity: SSHIdentity(privateKeyPath: nil)))
+        try await copy.refresh()
+        try await copy.inspect(schema: schema)
+        try await copy.bd("update", ids[0], "--priority=0")
+        #expect(try await copy.issue(ids[0])?.priority == 0)
+    }
+
     /// Runs in a path with a space, as in `~/Library/Application Support`.
     @Test func anEditReachesOtherAgents() async throws {
         let (shared, root) = try EditingFixtures.makeEnv()
