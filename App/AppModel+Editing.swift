@@ -5,7 +5,7 @@ import Foundation
 enum EditTools {
     case checking
     /// `gitName` is the Mac user's global git name, a candidate for the name in beads.
-    case ready(EditSender, schema: Int, gitName: String?)
+    case ready(any EditSending, schema: Int, gitName: String?)
     case failed(String)
 }
 
@@ -15,7 +15,7 @@ extension SettingsKeys {
 }
 
 /// Editing issues: asks what has to be asked, keeps the edits of each project in its `EditQueue`, on disk and on
-/// the board, and sends them. All state lives on the main actor; only `EditSender` works elsewhere.
+/// the board, and sends them. All state lives on the main actor; only the sender works elsewhere.
 extension AppModel {
     enum Editability {
         /// Not known yet: `bd` is still being checked, or the project has no data.
@@ -83,11 +83,11 @@ extension AppModel {
 
     /// Checks the bundled `bd`; editing stays off until it answered. Returns a problem to show, if any.
     func checkEditTools(_ env: ToolEnvironment) async -> String? {
-        async let gitName = ActorName.gitGlobal(env: env)
+        async let gitName = services.gitName(env)
         var problem: String?
         do {
             let schema = try await bdInfo(env).schema
-            editTools = .ready(EditSender(env: env, schema: schema), schema: schema, gitName: await gitName)
+            editTools = .ready(services.makeSender(env, schema), schema: schema, gitName: await gitName)
         } catch {
             editTools = .failed("\(error)")
             problem = "Editing is off. \(error)"
@@ -99,17 +99,16 @@ extension AppModel {
     /// One failure doesn't show that `bd` is broken, and calling it broken drops the stored edits: after an update,
     /// for example, macOS checks the large binary before its first run, which can outlast the timeout.
     private func bdInfo(_ env: ToolEnvironment) async throws -> BdInfo {
-        let bd = BdClient(env: env)
         for pause in Self.bdRetryPauses {
             do {
-                return try await bd.info()
+                return try await services.bdInfo(env)
             } catch BdError.missing {
                 throw BdError.missing
             } catch {
-                try await Task.sleep(for: pause)
+                try await services.sleep(pause)
             }
         }
-        return try await bd.info()
+        return try await services.bdInfo(env)
     }
 
     // MARK: - Making an edit
@@ -193,14 +192,14 @@ extension AppModel {
     }
 
     private var nameCandidate: String? {
-        if let last = UserDefaults.standard.string(forKey: SettingsKeys.lastActorName) { return last }
+        if let last = services.defaults.string(forKey: SettingsKeys.lastActorName) { return last }
         guard case let .ready(_, _, gitName) = editTools else { return nil }
         return gitName
     }
 
     private func useName(_ name: String, in id: UUID) {
         update(id) { $0.actorName = name }
-        UserDefaults.standard.set(name, forKey: SettingsKeys.lastActorName)
+        services.defaults.set(name, forKey: SettingsKeys.lastActorName)
     }
 
     // MARK: - The queue
@@ -236,7 +235,7 @@ extension AppModel {
         guard sendTasks[id] == nil, syncTasks[id] == nil, let queue = edits[id], !queue.waiting.isEmpty else { return }
         switch editability(of: id) {
         case .checking: break
-        case .editable: if queue.isDue(now: .now) { startSend(id) }
+        case .editable: if queue.isDue(now: services.now()) { startSend(id) }
         case let .readOnly(reason): changeEdits(id) { $0.dropAll(reason) }
         }
     }
@@ -297,7 +296,7 @@ extension AppModel {
 
     private func finishSend(_ report: SendReport, of id: UUID) {
         guard edits[id] != nil else { return } // removed meanwhile
-        changeEdits(id) { $0.finish(report, now: .now) }
+        changeEdits(id) { $0.finish(report, now: services.now()) }
         var needsSync = !report.outcomes.isEmpty
         if case let .readOnly(reason) = report.stop {
             needsSync = true

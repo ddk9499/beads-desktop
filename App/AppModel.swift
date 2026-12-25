@@ -47,7 +47,7 @@ final class AppModel {
     /// How long a changed card stays highlighted.
     static let highlightDuration: TimeInterval = 10 * 60
 
-    @ObservationIgnored private var scheduler = PollScheduler(interval: AppModel.pollInterval)
+    @ObservationIgnored private var scheduler: PollScheduler
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     /// One running sync per project; later callers await the same task (coalescing happens here, so a change
     /// set is computed and notified exactly once).
@@ -66,37 +66,28 @@ final class AppModel {
     /// The running send of a project, at most one.
     @ObservationIgnored var sendTasks: [UUID: Task<Void, Never>] = [:]
 
-    @ObservationIgnored private var service: SyncService?
+    @ObservationIgnored let services: AppServices
+    @ObservationIgnored private var service: (any ProjectSyncing)?
     @ObservationIgnored private var projectsFile: ProjectsFile?
     @ObservationIgnored private(set) var env: ToolEnvironment?
 
-    static var bundleID: String { Bundle.main.bundleIdentifier ?? "uz.dkamaloff.beads" }
-
-    init() {
+    init(services: AppServices) {
+        self.services = services
+        scheduler = PollScheduler(interval: services.pollInterval)
         // Before anything async: a click on a notification may be what launched the app.
-        Notifier.shared.onOpen = { [weak self] project, issue in
+        services.notifier.onOpen = { [weak self] project, issue in
             self?.focusRequest = FocusRequest(project: project, issue: issue)
         }
     }
 
     func start() async {
         do {
-            let paths = try AppPaths.standard(bundleID: Self.bundleID)
-            try paths.prepare()
-            let helpers = Bundle.main.bundleURL.appending(path: "Contents/Helpers")
-            let dolt = helpers.appending(path: "dolt")
-            guard FileManager.default.isExecutableFile(atPath: dolt.path) else {
-                throw CocoaError(.fileNoSuchFile, userInfo: [NSLocalizedDescriptionKey: "Bundled dolt binary is missing"])
-            }
-            // Without bd everything can still be shown; projects are read-only then.
-            let bd = helpers.appending(path: "bd")
-            let env = ToolEnvironment(paths: paths, doltExecutable: dolt,
-                                      bdExecutable: FileManager.default.isExecutableFile(atPath: bd.path) ? bd : nil)
+            let env = try services.environment()
             self.env = env
-            service = SyncService(env: env)
-            projectsFile = ProjectsFile(url: paths.projectsFile)
+            service = services.makeSync(env)
+            projectsFile = ProjectsFile(url: env.paths.projectsFile)
             projects = try projectsFile?.load() ?? []
-            loadEdits(paths)
+            loadEdits(env.paths)
         } catch {
             setupError = "\(error)"
             return
@@ -107,7 +98,7 @@ final class AppModel {
             Task { await loadCachedThenSync(project.id) }
         }
         startPolling()
-        Task { await Notifier.shared.requestAuthorizationIfNeeded() }
+        Task { await services.notifier.requestAuthorizationIfNeeded() }
         if let service { await service.removeOrphans(keeping: Set(projects.map(\.id))) }
         await checkTools()
     }
@@ -117,9 +108,7 @@ final class AppModel {
         guard let env else { return }
         async let editingProblem = checkEditTools(env)
         do {
-            async let git = GitClient(env: env).version()
-            async let dolt = DoltClient(env: env).version()
-            _ = try await (git, dolt)
+            try await services.checkGitAndDolt(env)
             toolWarning = nil
         } catch {
             toolWarning = "\(error)"
@@ -132,19 +121,14 @@ final class AppModel {
 
     // MARK: - Polling
 
-    /// Poll interval in seconds from Settings; 0 = manual only.
-    static var pollInterval: TimeInterval {
-        UserDefaults.standard.object(forKey: SettingsKeys.pollSeconds) as? Double ?? 30
-    }
-
     func startPolling() {
         pollTask?.cancel()
-        pollTask = Task { [weak self] in
+        pollTask = Task { [weak self, services] in
             while !Task.isCancelled {
-                let interval = AppModel.pollInterval
-                try? await Task.sleep(for: .seconds(interval > 0 ? min(interval, 15) : 15))
+                let interval = services.pollInterval
+                try? await services.sleep(.seconds(interval > 0 ? min(interval, 15) : 15))
                 guard let self else { return }
-                self.scheduler.interval = AppModel.pollInterval
+                self.scheduler.interval = services.pollInterval
                 self.syncDue(minAge: nil)
                 for project in self.projects { self.advanceEdits(project.id) }
             }
@@ -153,12 +137,12 @@ final class AppModel {
 
     /// Starts (without waiting) syncs for projects the scheduler says are due.
     private func syncDue(minAge: TimeInterval?) {
-        let ids = projects.map(\.id), busy = Set(syncTasks.keys)
-        var due = Set(scheduler.due(ids, now: .now, minAge: minAge, busy: busy))
+        let ids = projects.map(\.id), busy = Set(syncTasks.keys), now = services.now()
+        var due = Set(scheduler.due(ids, now: now, minAge: minAge, busy: busy))
         // Saved edits wait for a sync that finds them on the remote. If the one after the send failed, it is
         // repeated, in manual mode too.
         due.formUnion(ids.filter {
-            edits[$0]?.saved.isEmpty == false && !busy.contains($0) && (scheduler.retryAt($0) ?? .distantPast) <= .now
+            edits[$0]?.saved.isEmpty == false && !busy.contains($0) && (scheduler.retryAt($0) ?? .distantPast) <= now
         })
         for id in due { startSync(id) }
     }
@@ -166,7 +150,7 @@ final class AppModel {
     /// App came to the front: refresh anything not synced in the last few seconds (not in manual mode), and
     /// send what still waits.
     func appDidBecomeActive() {
-        scheduler.interval = Self.pollInterval
+        scheduler.interval = services.pollInterval
         syncDue(minAge: 10)
         for project in projects { retryEdits(project.id) }
     }
@@ -284,9 +268,9 @@ final class AppModel {
                 }
             }
             guard self.project(id) != nil else { return }
-            lastSync[id] = .now
+            lastSync[id] = services.now()
             states[id]?.error = nil
-            scheduler.record(id, success: true, now: .now)
+            scheduler.record(id, success: true, now: services.now())
         } catch is CancellationError {
             return
         } catch ProcessError.cancelled {
@@ -294,19 +278,19 @@ final class AppModel {
         } catch {
             guard self.project(id) != nil else { return }
             states[id, default: ProjectState()].error = "\(error)"
-            scheduler.record(id, success: false, now: .now)
+            scheduler.record(id, success: false, now: services.now())
         }
     }
 
     private func noteChanges(_ changes: [IssueChange], project id: UUID) {
         guard !changes.isEmpty, let project = project(id) else { return }
-        let now = Date.now
+        let now = services.now()
         var recent = (recentChanges[id] ?? [:]).filter { now.timeIntervalSince($0.value.at) < Self.highlightDuration }
         for change in changes where recent[change.issue.id] == nil || change.kind != .reassigned {
             recent[change.issue.id] = RecentChange(kind: change.kind, at: now)
         }
         recentChanges[id] = recent
-        Notifier.shared.post(changes, project: project)
+        services.notifier.post(changes, project: project)
     }
 
     /// Takes over a snapshot and forgets the edits it is known to contain in one step, so the board never
@@ -328,8 +312,8 @@ final class AppModel {
         lastBoardRevision += 1
         let revision = lastBoardRevision
         return Task {
-            let board = await Task.detached(priority: .userInitiated) {
-                BoardIndex(EditOverlay.apply(overlay, to: data))
+            let board = await Task.detached(priority: .userInitiated) { [build = services.buildBoard] in
+                await build(overlay, data)
             }.value
             guard let shown = states[id]?.boardRevision, revision > shown else { return }
             states[id]?.board = board

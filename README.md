@@ -175,14 +175,16 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 
 ## CI
 
-`.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests and a Debug build on every pull
-request to `main` and every push to `main`. "Tests and build" is a required status check for merging into `main`.
-Dolt-update PRs (opened by a bot, which doesn't trigger workflows) start it themselves.
+`.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests, a Debug build and the tests of the app
+model on every pull request to `main` and every push to `main`. "Tests and build" is a required status check for merging
+into `main`. Dolt-update PRs (opened by a bot, which doesn't trigger workflows) start it themselves.
 
 All macOS jobs use GitHub's macOS 27 image (label `xcode-27`) with its default Xcode. The app also supports macOS 26,
 but nothing in CI tests it there: check a release on macOS 26 by hand.
 
 ## Tests
+
+There are two sets: BeadsKit (`Packages/BeadsKit/Tests`) and the app model (`Tests/AppModelTests`).
 
 ```sh
 cd Packages/BeadsKit
@@ -204,6 +206,19 @@ swift test --filter WorkingCopyRealHostTests
 Suites that need `Vendor/dolt/dolt` or `Vendor/bd/bd` are skipped without them: run both fetch scripts first.
 Mark a new suite that runs either tool with `.toolTurns`: only a few such tests run at once, because on a Mac with few
 cores many of them together run into the app's own time limits.
+
+The app model decides when to sync, send, ask and notify. Its tests run in Xcode with ⌘U, or, from the repository's
+folder after `xcodegen generate`:
+
+```sh
+xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
+  -derivedDataPath build/DerivedData test
+```
+
+They take seconds, never start the app, and need no network, `dolt` or `bd` (but the command builds the app as well, which
+needs both). The remote, the tools, the notifications and the time are fakes (`Tests/AppModelTests/Fakes.swift`); each
+test has a data folder and settings of its own. What the model gets from outside is listed in `App/AppServices.swift`: put
+anything new that it talks to there, too, and the real one into `App/LiveServices.swift`, which the tests don't compile.
 
 ## How it works
 

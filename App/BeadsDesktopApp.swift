@@ -6,7 +6,7 @@ import UserNotifications
 /// when the window is closed or when macOS restores the app without one.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel()
+    let model = AppModel(services: .live)
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Must be set before launch finishes to receive the click that launched the app.

@@ -306,7 +306,7 @@ private struct DetailPreview: View {
     var body: some View {
         if let issue = SampleBoard.board.issuesByID[id] {
             IssueDetailView(projectID: UUID(), issue: issue, board: SampleBoard.board, selection: .constant(id))
-                .environment(AppModel())
+                .environment(AppModel(services: .live))
                 .environment(\.issueEditing, editing)
                 .frame(width: 400, height: 420)
         }
