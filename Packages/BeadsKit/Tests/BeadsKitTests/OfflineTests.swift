@@ -60,7 +60,7 @@ enum Offline {
     }
 }
 
-@Suite(.enabled(if: Offline.hasDolt), .serialized) struct ReaderFixtureTests {
+@Suite(.enabled(if: Offline.hasDolt), .toolTurns, .serialized) struct ReaderFixtureTests {
     @Test(arguments: [66, 74]) func readsFixture(schema: Int) async throws {
         let (env, root) = try Offline.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -79,6 +79,40 @@ enum Offline {
         #expect(!detail.comments.isEmpty)
     }
 
+    /// `bd` also checks dependencies on other projects, which name no issue the board could show.
+    @Test(arguments: [66, 74]) func reportsExternalBlockers(schema: Int) async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(schema: schema, in: root)
+        _ = try Offline.run(env.doltExecutable.path, ["sql", "-q", """
+            INSERT INTO dependencies (id, issue_id, type, created_by, depends_on_external) VALUES
+            (UUID(), 'spk-v6u', 'blocks', 't', 'external:other:capability'),
+            (UUID(), 'spk-ywt', 'related', 't', 'external:other:note')
+            """], in: db)
+        let data = try await BeadsReader(dolt: DoltClient(env: env)).read(snapshot: db, commit: "external")
+        #expect(data.externallyBlocked == ["spk-v6u"])
+        #expect(data.dependencies.count == 1)
+        #expect(data.skippedRows == 0)
+        #expect(BoardIndex(data).columns["spk-v6u"] == .inProgress)
+    }
+
+    @Test func readsSchemaWithoutExternalDependencies() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let db = try Offline.fixtureDatabase(in: root)
+        _ = try Offline.run(env.doltExecutable.path, ["sql", "-q", """
+            CREATE TABLE d (issue_id varchar(255), depends_on_issue_id varchar(255), type varchar(32));
+            INSERT INTO d SELECT issue_id, depends_on_issue_id, type FROM dependencies;
+            DROP TABLE dependencies;
+            RENAME TABLE d TO dependencies
+            """], in: db)
+        let columns = try Offline.run(env.doltExecutable.path, ["sql", "-q", "DESCRIBE dependencies"], in: db)
+        #expect(columns.contains("issue_id") && !columns.contains("depends_on_external"))
+        let data = try await BeadsReader(dolt: DoltClient(env: env)).read(snapshot: db, commit: "old")
+        #expect(data.externallyBlocked.isEmpty)
+        #expect(data.dependencies.count == 1)
+    }
+
     /// A repository that replaces `issues` with a VIEW would make dolt run its SQL: refuse instead.
     @Test func refusesViewsInPlaceOfTables() async throws {
         let (env, root) = try Offline.makeEnv()
@@ -91,16 +125,21 @@ enum Offline {
         }
     }
 
-    /// dolt runs sandboxed: no reading of files under the home folder outside the snapshot.
+    /// dolt runs sandboxed: no reading of files under the home folder outside the snapshot. `cat` stands in for dolt,
+    /// whose own `LOAD_FILE` refuses such files too, and a folder of the system for the home folder.
     @Test func doltCannotReadHomeFiles() async throws {
-        let (env, root) = try Offline.makeEnv()
+        var (env, root) = try Offline.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
         let db = try Offline.fixtureDatabase(in: root)
-        let secret = URL(filePath: NSHomeDirectory()).appending(path: ".beadskit-sandbox-probe-\(getpid())")
-        try Data("secret".utf8).write(to: secret)
-        defer { try? FileManager.default.removeItem(at: secret) }
-        let rows = try await DoltClient(env: env).query(["SELECT LOAD_FILE('\(secret.path)') AS f"], in: db)
-        #expect(!String(decoding: rows[0], as: UTF8.self).contains("secret"))
+        func read(_ file: String, home: URL? = nil) async throws -> Bool {
+            if let home { env.home = home }
+            let out = try await DoltClient(env: env).sandbox(for: db)
+                .run(URL(filePath: "/bin/cat"), [file], environment: [:], in: db, timeout: 10)
+            return out.status == 0
+        }
+        #expect(try await read("/usr/share/dict/README"))
+        #expect(try await !read("/usr/share/dict/README", home: URL(filePath: "/usr/share/dict")))
+        #expect(try await read(db.appending(path: ".dolt/repo_state.json").path, home: root))
     }
 }
 
@@ -194,6 +233,17 @@ enum Offline {
         await #expect(throws: ProcessError.self) {
             _ = try await ProcessRunner.run(URL(filePath: "/bin/sleep"), ["10"], environment: env, timeout: 0.5)
         }
+    }
+
+    /// Whoever reads the exit status must not take a crash for an answer.
+    @Test func aSignalIsNotAnExitStatus() async throws {
+        do {
+            _ = try await ProcessRunner.run(URL(filePath: "/bin/sh"), ["-c", "kill -TERM $$"], environment: env)
+            Testing.Issue.record("expected an error")
+        } catch let ProcessError.killed(executable, signal) {
+            #expect(executable == "sh" && signal == SIGTERM)
+        }
+        #expect(try await ProcessRunner.run(URL(filePath: "/bin/sh"), ["-c", "exit 15"], environment: env).status == 15)
     }
 
     @Test func outputLimitKills() async {

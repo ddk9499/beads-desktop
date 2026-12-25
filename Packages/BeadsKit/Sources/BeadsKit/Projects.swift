@@ -10,6 +10,8 @@ public struct Project: Identifiable, Hashable, Codable, Sendable {
     public var lastCommit: String?
     /// Raw id of the ref when it was fetched (differs from `lastCommit` for annotated tags).
     public var lastRefID: String?
+    /// The user's name in beads for this project; `nil` until the first edit.
+    public var actorName: String?
     public let addedAt: Date
 
     public init(id: UUID = UUID(), remote: RemoteURL, identity: SSHIdentity, customName: String? = nil) {
