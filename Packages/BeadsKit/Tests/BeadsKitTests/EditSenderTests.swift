@@ -196,16 +196,21 @@ private struct Row: Decodable, Equatable {
     var labels: [String]?
 }
 
+/// Writes a file for `bd import`: fields as in `bd export`, by id.
+private func issuesFile(_ issues: [String: [String: Any]], in workspace: URL) throws -> URL {
+    let lines = try issues.map { id, fields in
+        let issue = ["id": id, "title": id, "priority": 2].merging(fields) { $1 }
+        return String(decoding: try JSONSerialization.data(withJSONObject: issue), as: UTF8.self)
+    }
+    let file = workspace.appending(path: "issues.jsonl")
+    try lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+    return file
+}
+
 extension EditingFixtures.Agent {
-    /// Adds issues with one command: fields as in `bd export`, by id.
+    /// Adds issues with one command.
     fileprivate func add(_ issues: [String: [String: Any]]) throws {
-        let lines = try issues.map { id, fields in
-            let issue = ["id": id, "title": id, "priority": 2].merging(fields) { $1 }
-            return String(decoding: try JSONSerialization.data(withJSONObject: issue), as: UTF8.self)
-        }
-        let file = workspace.appending(path: "issues.jsonl")
-        try lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
-        try bd("import", file.path)
+        try bd("import", issuesFile(issues, in: workspace).path)
     }
 
     fileprivate func rows() throws -> [String: Row] {
@@ -296,6 +301,101 @@ private func waitForFile(_ file: URL) async throws {
         #expect(sent.report == SendReport(outcomes: [change.edit.id: .saved]))
         let rows = try await scene.alice()({ try $0.rows() })
         #expect(rows[scene.ids[0]]?.priority == 0)
+    }
+}
+
+// MARK: - What is shown until then
+
+/// The board shows an edit before `bd` has written it. If the two differed, the user's next edit would be dropped as
+/// "changed by someone else", and they would be told about their own change.
+@Suite(.enabled(if: EditingFixtures.hasTools)) struct EditOverlayAgainstBdTests {
+    private static let me = "app-user"
+
+    private struct Case {
+        let id: String
+        var fields: [String: Any]
+        let action: EditAction
+
+        init(_ id: String, _ status: String, of assignee: String? = nil, _ action: EditAction) {
+            self.id = "tt-\(id)"
+            self.action = action
+            fields = ["status": status]
+            fields["assignee"] = assignee
+        }
+    }
+
+    /// What the user sees of an issue.
+    private struct Shown: Equatable {
+        let status: String, assignee: String?, isClosed: Bool, labels: [String], column: BoardColumn?
+
+        init(_ issue: BeadsKit.Issue, in board: BoardIndex) {
+            status = issue.status
+            assignee = issue.assignee
+            isClosed = issue.closedAt != nil
+            labels = (board.labels[issue.id] ?? []).sorted()
+            column = board.columns[issue.id]
+        }
+    }
+
+    /// One case per rule: `bd` takes most of a second for each.
+    private static func cases() -> [Case] {
+        var child = Case("last-child", "in_progress", of: me, .status("closed"))
+        child.fields["dependencies"] = [["issue_id": child.id, "depends_on_id": "tt-epic", "type": "parent-child"]]
+        return [
+            // Releasing gives the issue up, whoever had it. From other statuses, `open` leaves the assignee alone.
+            Case("release", "in_progress", of: "bob", .status("open")),
+            Case("reopen", "closed", of: "bob", .status("open")),
+            // Claiming takes the issue, if need be after opening it.
+            Case("claim-mine", "open", of: me, .status("in_progress")),
+            Case("claim-closed", "closed", .status("in_progress")),
+            // The others leave the assignee alone.
+            Case("block", "in_progress", of: "bob", .status("blocked")),
+            Case("defer", "in_progress", of: "bob", .status("deferred")),
+            Case("close", "in_progress", of: "bob", .status("closed")), child,
+            Case("review", "in_progress", of: "bob", .status("review")), Case("ship", "open", .status("shipped")),
+            Case("assign", "open", .assignee("carol")), Case("unassign", "in_progress", of: "bob", .assignee(nil)),
+            Case("label", "open", .addLabel("Area:iOS")),
+        ]
+    }
+
+    @Test func showsWhatBdWrites() async throws {
+        let scene = try await Scene()
+        defer { scene.remove() }
+        let copy = scene.copy
+        let cases = Self.cases()
+        var issues = Dictionary(uniqueKeysWithValues: cases.map { ($0.id, $0.fields) })
+        issues["tt-epic"] = ["issue_type": "epic"]
+        let file = try issuesFile(issues, in: copy.workspace)
+        for arguments in [["config", "set", "status.custom", "review:wip,shipped:done"], ["import", file.path]] {
+            try await BdClient(env: scene.env).run(BdStep(arguments), actor: "alice", in: copy.workspace)
+        }
+        try await copy.push()
+        let reader = BeadsReader(dolt: DoltClient(env: scene.env))
+        let before = try await reader.read(snapshot: copy.database, commit: "before")
+
+        let board = BoardIndex(before)
+        let edits = try cases.map { item in
+            let issue = try #require(board.issuesByID[item.id])
+            let decision = EditRules.decide(item.action, on: issue, in: board, actor: Self.me)
+            guard case .allowed(let reasons) = decision else {
+                throw EditingFixtures.ToolFailure(description: "\(item.id): \(decision)")
+            }
+            return PendingEdit(edit: IssueEdit(issueID: issue.id, action: item.action, seen: SeenValues(issue),
+                                               confirmed: reasons, actor: Self.me))
+        }
+        #expect(await scene.send(edits).report == .allSaved(edits))
+
+        let after = try await reader.read(snapshot: copy.database, commit: "after")
+        let own = edits.map(\.edit)
+        let expected = BoardIndex(EditOverlay.apply(own, to: before)), written = BoardIndex(after)
+        #expect(written.data.issues.count == issues.count + scene.ids.count)
+        for issue in written.data.issues {
+            let overlaid = try #require(expected.issuesByID[issue.id])
+            #expect(Shown(overlaid, in: expected) == Shown(issue, in: written), "\(issue.id)")
+        }
+        #expect(!ChangeDetector.foreignChanges(from: before, to: after, saved: [], pending: []).isEmpty)
+        #expect(ChangeDetector.foreignChanges(from: before, to: after, saved: own, pending: []) == [])
+        #expect(ChangeDetector.foreignChanges(from: before, to: after, saved: [], pending: own) == [])
     }
 }
 
