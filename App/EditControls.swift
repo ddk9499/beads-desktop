@@ -317,6 +317,7 @@ private struct EditPromptField: View {
     let prompt: EditPrompt
     let issue: Issue
     @State private var text = ""
+    @State private var isSubmitted = false
 
     var body: some View {
         let isValid = prompt.action(text) != nil
@@ -342,7 +343,9 @@ private struct EditPromptField: View {
     /// Reads the text when it runs: SwiftUI may keep the action of an earlier `body`, and a value captured there would be
     /// what was typed so far.
     private func submit() {
-        guard let action = prompt.action(text) else { return }
+        // The popover takes a moment to close, and Return or the button still works in it.
+        guard !isSubmitted, let action = prompt.action(text) else { return }
+        isSubmitted = true
         dismiss()
         editing.perform(action, issue)
     }
