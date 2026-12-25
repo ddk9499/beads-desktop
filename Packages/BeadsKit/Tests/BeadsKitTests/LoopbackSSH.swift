@@ -4,7 +4,7 @@ import Foundation
 /// A throwaway ssh server that serves one bare repository as `/o/r.git`, to test the app's own ssh options.
 ///
 /// It listens on 127.0.0.1 only, accepts one key made for it, and a forced command runs nothing but
-/// `git-upload-pack` and `git-receive-pack` for that repository.
+/// `git-upload-pack` and `git-receive-pack` for that repository. Without a command it greets like GitHub.
 final class LoopbackSSH {
     let port: Int
     let identity: SSHIdentity
@@ -52,6 +52,9 @@ final class LoopbackSSH {
               exit 1
             fi
             exec /usr/bin/git receive-pack '\(repository.path)' ;;
+          "")
+            echo "Hi u! You've successfully authenticated, but GitHub does not provide shell access." >&2
+            exit 1 ;;
         esac
         echo "refused: $SSH_ORIGINAL_COMMAND" >&2
         exit 1

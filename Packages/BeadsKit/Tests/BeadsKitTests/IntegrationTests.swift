@@ -70,7 +70,7 @@ enum IT {
         defer { try? FileManager.default.removeItem(at: root) }
         let remote = try RemoteURL.parse(IT.env["BEADS_IT_PRIVATE"]!)
 
-        let account = try await SSHProbe(env: env).account(host: remote.host, identity: IT.identity)
+        let account = try await SSHProbe(env: env).account(on: remote, identity: IT.identity)
         print("ssh key authenticates as: \(account)")
 
         let service = SyncService(env: env)

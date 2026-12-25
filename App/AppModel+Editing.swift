@@ -5,7 +5,7 @@ import Foundation
 enum EditTools {
     case checking
     /// `gitName` is the Mac user's global git name, a candidate for the name in beads.
-    case ready(EditSender, schema: Int, gitName: String?)
+    case ready(any EditSending, schema: Int, gitName: String?)
     case failed(String)
 }
 
@@ -15,7 +15,7 @@ extension SettingsKeys {
 }
 
 /// Editing issues: asks what has to be asked, keeps the edits of each project in its `EditQueue`, on disk and on
-/// the board, and sends them. All state lives on the main actor; only `EditSender` works elsewhere.
+/// the board, and sends them. All state lives on the main actor; only the sender works elsewhere.
 extension AppModel {
     enum Editability {
         /// Not known yet: `bd` is still being checked, or the project has no data.
@@ -72,7 +72,7 @@ extension AppModel {
         for project in projects {
             var queue = EditQueue()
             do {
-                queue = EditQueue(waiting: try PendingEditsStore(projectDir: paths.projectDir(project.id)).load())
+                queue = EditQueue(try PendingEditsStore(projectDir: paths.projectDir(project.id)).load())
             } catch {
                 let file = (error as? UnreadableEditsFile).map { " The file was kept as \($0.keptAs.lastPathComponent)." }
                 queue.note("Unsent changes from an earlier run could not be read. They were not sent.\(file ?? "")")
@@ -83,11 +83,11 @@ extension AppModel {
 
     /// Checks the bundled `bd`; editing stays off until it answered. Returns a problem to show, if any.
     func checkEditTools(_ env: ToolEnvironment) async -> String? {
-        async let gitName = ActorName.gitGlobal(env: env)
+        async let gitName = services.gitName(env)
         var problem: String?
         do {
             let schema = try await bdInfo(env).schema
-            editTools = .ready(EditSender(env: env, schema: schema), schema: schema, gitName: await gitName)
+            editTools = .ready(services.makeSender(env, schema), schema: schema, gitName: await gitName)
         } catch {
             editTools = .failed("\(error)")
             problem = "Editing is off. \(error)"
@@ -99,17 +99,16 @@ extension AppModel {
     /// One failure doesn't show that `bd` is broken, and calling it broken drops the stored edits: after an update,
     /// for example, macOS checks the large binary before its first run, which can outlast the timeout.
     private func bdInfo(_ env: ToolEnvironment) async throws -> BdInfo {
-        let bd = BdClient(env: env)
         for pause in Self.bdRetryPauses {
             do {
-                return try await bd.info()
+                return try await services.bdInfo(env)
             } catch BdError.missing {
                 throw BdError.missing
             } catch {
-                try await Task.sleep(for: pause)
+                try await services.sleep(pause)
             }
         }
-        return try await bd.info()
+        return try await services.bdInfo(env)
     }
 
     // MARK: - Making an edit
@@ -171,49 +170,56 @@ extension AppModel {
 
     // MARK: - The user's name
 
-    /// Finds the user's name for a project that has none yet. `false` if the user cancelled.
+    /// Finds the user's name for a project that has none yet. `false` if it still has none.
     private func settleName(for id: UUID, asking dialogs: EditDialogs) async -> Bool {
         guard let data = states[id]?.data else { return false }
         if let name = ActorName.automatic(candidate: nameCandidate, in: data) {
-            useName(name, in: id)
-            return true
+            return useName(name, in: id)
         }
         return await askName(for: id, asking: dialogs)
     }
 
-    /// Asks which name to use in a project; also opened from the sidebar. `false` if the user cancelled.
+    /// Asks which name to use in a project; also opened from the sidebar. `false` if there is no new name.
     @discardableResult
     func askName(for id: UUID, asking dialogs: EditDialogs) async -> Bool {
         guard let project = project(id) else { return false }
         let name = await dialogs.askName(project: project, choices: states[id]?.data.map(ActorName.namesInUse) ?? [],
                                          suggestion: project.actorName ?? nameCandidate ?? "")
         guard let name else { return false }
-        useName(name, in: id)
-        return true
+        return useName(name, in: id)
     }
 
     private var nameCandidate: String? {
-        if let last = UserDefaults.standard.string(forKey: SettingsKeys.lastActorName) { return last }
+        if let last = services.defaults.string(forKey: SettingsKeys.lastActorName) { return last }
         guard case let .ready(_, _, gitName) = editTools else { return nil }
         return gitName
     }
 
-    private func useName(_ name: String, in id: UUID) {
-        update(id) { $0.actorName = name }
-        UserDefaults.standard.set(name, forKey: SettingsKeys.lastActorName)
+    /// `false` if it can't be saved; a notice says so.
+    private func useName(_ name: String, in id: UUID) -> Bool {
+        do {
+            try update(id) { $0.actorName = name }
+        } catch {
+            note("Your name was not changed. \(error)", in: id)
+            return false
+        }
+        services.defaults.set(name, forKey: SettingsKeys.lastActorName)
+        return true
     }
 
     // MARK: - The queue
 
-    /// The only way to change what waits: keeps the file and the board in step with it. Does nothing for a removed
+    /// The only way to change the queue: keeps the file and the board in step with it. Does nothing for a removed
     /// project, so a send that ends late can't bring its data back.
-    private func changeEdits(_ id: UUID, _ change: (inout EditQueue) -> Void) {
+    private func changeEdits(_ id: UUID, rebuildsBoard: Bool = true, _ change: (inout EditQueue) -> Void) {
         guard let before = edits[id] else { return }
         var queue = before
         change(&queue)
-        if queue.waiting != before.waiting, let env {
+        if queue.stored != before.stored, let env {
             do {
-                try PendingEditsStore(projectDir: env.paths.projectDir(id)).save(queue.waiting)
+                try PendingEditsStore(projectDir: env.paths.projectDir(id)).save(queue.stored)
+            } catch where queue.waiting == before.waiting.filter({ !queue.saved.contains($0.edit) }) {
+                // Only edits that are on the remote are out of date in the file: the next start finds that out.
             } catch {
                 // Said once, not after every step of a send.
                 let text = "Unsent changes can't be stored on this Mac and are lost if you quit now. \(error.localizedDescription)"
@@ -221,10 +227,15 @@ extension AppModel {
             }
         }
         edits[id] = queue
-        if queue.overlay != before.overlay { rebuildBoard(id) }
+        if rebuildsBoard, queue.overlay != before.overlay { rebuildBoard(id) }
     }
 
-    private func note(_ text: String, in id: UUID) { changeEdits(id) { $0.note(text) } }
+    /// A snapshot that contains these edits has been taken over. The caller rebuilds the board.
+    func forgetSynced(_ saved: [IssueEdit], in id: UUID) {
+        changeEdits(id, rebuildsBoard: false) { $0.synced(Set(saved.map(\.id))) }
+    }
+
+    func note(_ text: String, in id: UUID) { changeEdits(id) { $0.note(text) } }
 
     func dismissNotice(_ notice: UUID, in id: UUID) { changeEdits(id) { $0.dismissNotice(notice) } }
 
@@ -236,7 +247,7 @@ extension AppModel {
         guard sendTasks[id] == nil, syncTasks[id] == nil, let queue = edits[id], !queue.waiting.isEmpty else { return }
         switch editability(of: id) {
         case .checking: break
-        case .editable: if queue.isDue(now: .now) { startSend(id) }
+        case .editable: if queue.isDue(now: services.now()) { startSend(id) }
         case let .readOnly(reason): changeEdits(id) { $0.dropAll(reason) }
         }
     }
@@ -250,12 +261,8 @@ extension AppModel {
 
     func discardEdits(_ id: UUID) {
         changeEdits(id) { $0.discard() }
-        // A push that looked failed may have arrived: show what is really on the remote. A sync that is already running
-        // may have looked before that, so it does not count.
-        Task {
-            await syncTasks[id]?.value
-            if edits[id] != nil { startSync(id) }
-        }
+        // A push that looked failed may have arrived: show what is really on the remote.
+        startFreshSync(id)
     }
 
     /// Removes a project; asks first if edits would be lost.
@@ -291,13 +298,16 @@ extension AppModel {
                 await self.changeEdits(id) { $0.willPush(ids, commit: commit) }
             }
             sendTasks[id] = nil
-            finishSend(report, of: id)
+            finishSend(report, of: id, sentWith: project.identity)
         }
     }
 
-    private func finishSend(_ report: SendReport, of id: UUID) {
+    private func finishSend(_ report: SendReport, of id: UUID, sentWith identity: SSHIdentity) {
         guard edits[id] != nil else { return } // removed meanwhile
-        changeEdits(id) { $0.finish(report, now: .now) }
+        var report = report
+        // What stopped it may be the old key's fault. Without a reason to stop, the rest is sent again at once.
+        if project(id)?.identity != identity { report.stop = nil }
+        changeEdits(id) { $0.finish(report, now: services.now()) }
         var needsSync = !report.outcomes.isEmpty
         if case let .readOnly(reason) = report.stop {
             needsSync = true

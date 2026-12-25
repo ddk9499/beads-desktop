@@ -37,10 +37,15 @@ jobs:
           LIBDISPATCH_COOPERATIVE_POOL_STRICT: "1"
         run: swift test
 
-      - name: Debug build
+      - name: Debug build (the app and the tests of its model)
         run: |
           xcodebuild -version
           brew install xcodegen
           xcodegen generate --quiet
           xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
-            -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build -quiet
+            -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build-for-testing -quiet
+
+      - name: Tests of the app model
+        run: |
+          xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath build/DerivedData test-without-building

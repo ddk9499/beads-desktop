@@ -35,6 +35,13 @@ public enum EditRules {
         coreTypes + board.typeOptions.filter { !coreTypes.contains($0) && !systemTypes.contains($0) }
     }
 
+    /// Other people to choose from besides `me`: everyone who created or was given an issue, and the current assignee in
+    /// any case.
+    public static func assigneeOptions(_ board: BoardIndex, for issue: Issue, me: String?) -> [String] {
+        board.people.union([issue.assignee].compactMap(\.self)).subtracting([me].compactMap(\.self))
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+    }
+
     public static func canEdit(_ field: EditField, of issue: Issue) -> Bool {
         switch field {
         case .status, .assignee: !toolStatuses.contains(issue.status)

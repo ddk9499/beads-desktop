@@ -16,7 +16,10 @@ extension WorkingCopy {
     }
 
     /// The sandbox of `bd` while it edits this copy.
-    fileprivate func sandboxOfBd() throws -> Sandbox { try BdClient(env: env).sandbox(for: workspace, editing: database) }
+    fileprivate func sandboxOfBd() async throws -> Sandbox {
+        let bd = BdClient(env: env)
+        return try await bd.sandbox(for: workspace, editing: database, git: bd.gitTools())
+    }
 
     /// Runs a shell script the way code would run that took over the tool in this sandbox.
     fileprivate func run(_ script: String, inside sandbox: Sandbox) async throws -> String {
@@ -94,7 +97,8 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         try Data("secret".utf8).write(to: outside)
         // Folders can't be read as a file either way, but only the sandbox says "not permitted".
         for path in [outside.path, NSHomeDirectory(), "/Users/Shared", "/System/Volumes/Data/Users/Shared", "/Volumes",
-                     "/private/tmp", "/private/var/tmp", FileManager.default.temporaryDirectory.path] {
+                     "/private/tmp", "/private/var/tmp", FileManager.default.temporaryDirectory.path,
+                     "/private/etc/hosts", "/private/var/log", "/Library", "/Applications"] {
             #expect(await failure { try await copy.bd("update", "app-1", "--body-file=\(path)") }?
                 .contains("operation not permitted") == true, "\(path)")
         }
@@ -134,6 +138,25 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
             #expect(isRefusal && error == .failed(message), "\(error)")
         } catch let error as ProcessError {
             #expect(!isRefusal && error.description == message, "\(error)")
+        }
+    }
+
+    /// Xcode may be missing for a while, during its update for example. Edits wait for its git, but `bd` is not broken:
+    /// then the app would drop them. The second is what `xcrun` finds without developer tools.
+    @Test(arguments: ["echo 'xcrun: error: invalid active developer path' >&2; exit 1", "echo /usr/bin/git"])
+    func worksWithoutGitUntilAnEditNeedsIt(_ xcrun: String) async throws {
+        var (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        env.xcrunExecutable = root.appending(path: "xcrun")
+        try Data("#!/bin/sh\n\(xcrun)\n".utf8).write(to: env.xcrunExecutable)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: env.xcrunExecutable.path)
+        let bd = BdClient(env: env)
+        #expect(try await bd.info().schema == schema)
+        do {
+            try await bd.run(BdStep(["info"]), actor: "app-user", in: env.paths.bdHome)
+            Testing.Issue.record("expected an error")
+        } catch let error as ProcessError {
+            #expect(error.description == "Failed to launch git: \(RemoteError.gitUnavailable.description)")
         }
     }
 
@@ -181,6 +204,7 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
 
     @Test(arguments: [
         (spinner + "To git+ssh://git@h/o/r.git\n ! [rejected]            main -> main (non-fast-forward)\nerror: failed to push some refs\n", WorkingCopyError.rejected),
+        (spinner + "To git+ssh://git@h/o/r.git\n ! [rejected]            main -> main (stale info)\nerror: failed to push some refs\n", WorkingCopyError.rejected),
         (spinner + "error: push failed\ncause: unknown push error; ERROR: Permission to o/r.git denied to u.\(unreachable)", .readOnly(.noWriteAccess)),
         (spinner + "ERROR: The key you are authenticating with has been marked as read only.\(unreachable)", .readOnly(.noWriteAccess)),
         (spinner + "ERROR: This repository was archived so it is read-only.\(unreachable)", .readOnly(.noWriteAccess)),
@@ -197,7 +221,7 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
     ])
     func otherPushFailures(_ cause: String, _ start: String) throws {
         let failure = DoltFailure(command: "push", output: Self.spinner + cause + Self.unreachable + "hint: dolt does not support prompts\n")
-        #expect(failure.isRemoteTrouble)
+        #expect(failure.hasOutsideCause)
         guard case let .failed(text) = failure.pushError else {
             Testing.Issue.record("unexpected \(failure.pushError)")
             return
@@ -208,8 +232,20 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         #expect(!text.contains("Uploading") && !text.contains("\r") && !text.contains("hint:"), "\(text)")
     }
 
-    @Test func aBrokenCopyIsNotRemoteTrouble() {
-        #expect(!DoltFailure(command: "fetch", output: "corrupt manifest").isRemoteTrouble)
+    /// A connection that broke off in the middle ends with other words than one that was never made.
+    @Test(arguments: ["fatal: the remote end hung up unexpectedly", "fatal: early EOF\nfatal: fetch-pack: invalid index-pack output",
+                      "fetch-pack: unexpected disconnect while reading sideband packet", " ! [remote rejected] main (hook declined)",
+                      "fatal: expected flush after ref listing", "fatal: remote error: upload-pack: not our ref",
+                      "ssh: connect to host h port 22: Operation timed out",
+                      "xcrun: error: invalid active developer path (/x), missing xcrun at: /x/usr/bin/xcrun",
+                      "You have not agreed to the Xcode license agreements. Please run 'sudo xcodebuild -license'"])
+    func gitTheConnectionAndTheRemoteAreOutsideCauses(_ output: String) {
+        #expect(DoltFailure(command: "push", output: output).hasOutsideCause)
+    }
+
+    @Test(arguments: ["corrupt manifest", "error: unable to write loose object file: Permission denied"])
+    func aBrokenCopyIsNoOutsideCause(_ output: String) {
+        #expect(!DoltFailure(command: "fetch", output: output).hasOutsideCause)
     }
 }
 
@@ -293,16 +329,33 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
 // MARK: - Working copy
 
 @Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns, .serialized) struct WorkingCopyTests {
-    /// Runs below a home folder, in a path with a space, as in `~/Library/Application Support`: only there do the
-    /// sandbox's rules for the home folder apply to the app's own files.
+    /// A home folder that was moved to another volume, for example. The sandbox knows only real paths.
+    @Test func theDataFolderMayBeBehindALink() async throws {
+        let (shared, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let real = root.appending(path: "real"), link = root.appending(path: "link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let paths = AppPaths(root: link.appending(path: "app"), sshControlDir: shared.paths.sshControlDir)
+        try paths.prepare()
+        let env = ToolEnvironment(paths: paths, doltExecutable: shared.doltExecutable, bdExecutable: shared.bdExecutable)
+
+        let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First"])
+        let copy = WorkingCopy(env: env, projectDir: paths.projectDir(UUID()),
+                               remote: DoltRemote(url: url, host: "localhost", identity: SSHIdentity(privateKeyPath: nil)))
+        try await copy.refresh()
+        try await copy.inspect(schema: schema)
+        try await copy.bd("update", ids[0], "--priority=0")
+        #expect(try await copy.issue(ids[0])?.priority == 0)
+    }
+
+    /// Runs in a path with a space, as in `~/Library/Application Support`.
     @Test func anEditReachesOtherAgents() async throws {
         let (shared, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
-        let home = root.appending(path: "home", directoryHint: .isDirectory)
-        let paths = AppPaths(root: home.appending(path: "Library/Application Support/app"), sshControlDir: shared.paths.sshControlDir)
+        let paths = AppPaths(root: root.appending(path: "Application Support/app"), sshControlDir: shared.paths.sshControlDir)
         try paths.prepare()
-        var env = ToolEnvironment(paths: paths, doltExecutable: shared.doltExecutable, bdExecutable: shared.bdExecutable)
-        env.home = home
+        let env = ToolEnvironment(paths: paths, doltExecutable: shared.doltExecutable, bdExecutable: shared.bdExecutable)
 
         let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
         let agent = try EditingFixtures.Agent(cloning: url, in: root, name: "alice")
@@ -459,7 +512,7 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
             mv "\(env.paths.doltRoot.path)/.dolt" moved && echo "BROKE move dolt's settings"
             echo done
             """
-        for sandbox in [try copy.sandboxOfBd(), DoltClient(env: env).sandbox(for: copy.database)] {
+        for sandbox in [try await copy.sandboxOfBd(), DoltClient(env: env).sandbox(for: copy.database)] {
             let output = try await copy.run(script, inside: sandbox)
             for line in ["can write to the store", "sees the repository", "done"] { #expect(output.contains(line), "\(output)") }
             #expect(!output.contains("BROKE"), "\(output)")
@@ -551,21 +604,46 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         try await copy.inspect(schema: schema)
     }
 
+    /// Half a clone must not look like a workspace or a finished download.
+    @Test func aCloneStoppedWhileItDownloadsLeavesNothing() async throws {
+        let (env, root) = try EditingFixtures.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First"])
+        // A local clone is over in less than a second. This one never is.
+        let tool = root.appending(path: "tool/dolt"), started = root.appending(path: "started")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("""
+            #!/bin/sh
+            [ "$1" = clone ] || exit 1
+            mkdir -p "$4/.dolt/noms" && echo garbage > "$4/.dolt/noms/manifest" && touch '\(started.path)'
+            exec sleep 60
+
+            """.utf8).write(to: tool)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        let hanging = ToolEnvironment(paths: env.paths, doltExecutable: tool, bdExecutable: env.bdExecutable)
+
+        let stopped = Task { try await WorkingCopy(of: url, env: hanging, root: root).refresh() }
+        try await waitForFile(started)
+        stopped.cancel()
+        await #expect(throws: WorkingCopyError.failed("dolt was cancelled")) { try await stopped.value }
+        let copy = WorkingCopy(of: url, env: env, root: root)
+        let projectDir = copy.workspace.deletingLastPathComponent()
+        #expect(try FileManager.default.contentsOfDirectory(atPath: projectDir.path) == [])
+
+        try await copy.refresh()
+        #expect(try await copy.issue(ids[0])?.title == "First")
+    }
+
     @Test func aDamagedCopyIsClonedAgainAndAnUnreachableRemoteKeepsIt() async throws {
         let (env, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
         let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
         let copy = WorkingCopy(of: url, env: env, root: root)
-        // A clone stopped half-way must not look like a workspace.
-        let stopped = Task { try await copy.refresh() }
-        try await Task.sleep(for: .seconds(1))
-        stopped.cancel()
-        await #expect(throws: WorkingCopyError.self) { try await stopped.value }
-        #expect(!FileManager.default.fileExists(atPath: copy.workspace.path))
 
         // What a quit in the middle and a broken copy leave behind.
         let projectDir = copy.workspace.deletingLastPathComponent()
-        for garbage in ["workspace/.beads/embeddeddolt/app/.dolt/noms", "workspace-new/.beads", "workspace-tmp"] {
+        for garbage in ["workspace/.beads/embeddeddolt/app/.dolt/noms", "workspace-new/.beads", "workspace-tmp",
+                        "workspace-clone/.dolt/noms"] {
             let directory = projectDir.appending(path: garbage)
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             try Data("garbage".utf8).write(to: directory.appending(path: "manifest"))

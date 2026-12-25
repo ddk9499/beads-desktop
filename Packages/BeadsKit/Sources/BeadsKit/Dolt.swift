@@ -45,7 +45,7 @@ public struct DoltClient: Sendable {
     func sandbox(for database: URL) -> Sandbox {
         Sandbox(writable: [database, env.paths.doltRoot.appending(path: ".dolt/eventsData")],
                 readable: [env.doltExecutable.deletingLastPathComponent(), env.paths.doltRoot],
-                home: env.home, database: database)
+                database: database)
     }
 
     /// Extracts the `rows` array of each result object as standalone JSON.

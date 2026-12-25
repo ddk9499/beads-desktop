@@ -46,7 +46,8 @@ public struct BdClient: Sendable {
 
     public func info() async throws -> BdInfo {
         struct Version: Decodable { let version: String; let latest_schema_migration: Int }
-        let out = try await bd(["version", "--json"], in: env.paths.bdHome, sandbox: sandbox(for: env.paths.bdHome))
+        // Without git, which may be missing for a while: that doesn't make `bd` a broken one.
+        let out = try await bd(["version", "--json"], git: nil, in: env.paths.bdHome)
         guard let info = try? JSONDecoder().decode(Version.self, from: out.stdout) else {
             throw BdError.failed("Unexpected output of bd version")
         }
@@ -56,17 +57,17 @@ public struct BdClient: Sendable {
     /// `bd init` in an empty directory.
     public func initWorkspace(at workspace: URL) async throws {
         try await bd(["init", "--prefix=\(Self.databaseName)", "--skip-hooks", "--skip-agents", "--non-interactive",
-                      "--role=maintainer"], in: workspace, sandbox: sandbox(for: workspace))
+                      "--role=maintainer"], git: gitTools(), in: workspace)
     }
 
     public func run(_ step: BdStep, actor: String, in workspace: URL) async throws {
-        try await bd(["--actor=\(actor)"] + step.arguments, in: workspace,
-                     sandbox: sandbox(for: workspace, editing: Self.database(in: workspace)))
+        try await bd(["--actor=\(actor)"] + step.arguments, git: gitTools(), in: workspace, editing: Self.database(in: workspace))
     }
 
     @discardableResult
-    private func bd(_ arguments: [String], in workspace: URL, sandbox: Sandbox) async throws -> ProcessOutput {
-        let out = try await sandbox.run(executable(), ["--sandbox"] + arguments, environment: environment(), in: workspace, timeout: 60)
+    private func bd(_ arguments: [String], git: URL?, in workspace: URL, editing database: URL? = nil) async throws -> ProcessOutput {
+        let out = try await sandbox(for: workspace, editing: database, git: git)
+            .run(executable(), ["--sandbox"] + arguments, environment: environment(git: git), in: workspace, timeout: 60)
         switch out.status {
         case 0: return out
         // `bd`'s own answer. A Go program that crashes ends with 2, `sandbox-exec` with other numbers if it can't start it.
@@ -80,9 +81,9 @@ public struct BdClient: Sendable {
     }
 
     /// Built from scratch: `bd` takes names, remotes and consent to migrate from variables, so none are passed on.
-    private func environment() -> [String: String] {
+    private func environment(git: URL?) -> [String: String] {
         ToolEnvironment.neutralGitAuthor.merging([
-            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            "PATH": git.map { "\($0.path)/bin:/usr/bin:/bin:/usr/sbin:/sbin" } ?? "/bin",
             "HOME": env.paths.bdHome.path,
             "LANG": "en_US.UTF-8",
             "BD_NON_INTERACTIVE": "1",
@@ -94,10 +95,25 @@ public struct BdClient: Sendable {
         ]) { $1 }
     }
 
-    /// - Parameter database: the database to edit, which is pushed later; `nil` if this workspace's own is thrown away.
-    func sandbox(for workspace: URL, editing database: URL? = nil) throws -> Sandbox {
-        Sandbox(writable: [workspace, env.paths.bdHome], readable: [try executable().deletingLastPathComponent()],
-                home: env.home, database: database)
+    /// - Parameters:
+    ///   - database: the database to edit, which is pushed later; `nil` if this workspace's own is thrown away.
+    ///   - git: see `gitTools`.
+    func sandbox(for workspace: URL, editing database: URL? = nil, git: URL?) throws -> Sandbox {
+        Sandbox(writable: [workspace, env.paths.bdHome],
+                readable: [try executable().deletingLastPathComponent()] + (git.map { [$0] } ?? []), database: database)
+    }
+
+    /// The `usr` folder with the real git of Xcode or the Command Line Tools. Every command of `bd` runs git.
+    /// `/usr/bin/git` only looks for that one, in places that the sandbox closes, and then asks the user to install it.
+    /// `xcrun` finds it too, when there is no other.
+    func gitTools() async throws -> URL {
+        let out = try await ProcessRunner.run(env.xcrunExecutable, ["--find", "git"],
+                                              environment: ["PATH": "/usr/bin:/bin"], timeout: 30)
+        let git = out.stdoutString.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard out.status == 0, git.hasSuffix("/bin/git"), git != "/usr/bin/git" else {
+            throw ProcessError.launchFailed(executable: "git", underlying: RemoteError.gitUnavailable.description)
+        }
+        return URL(filePath: git).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
     }
 
     /// Why `bd` failed, in its own words: the first line of stderr that is not (part of) a warning, without its

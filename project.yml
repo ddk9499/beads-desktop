@@ -40,16 +40,43 @@ targets:
         script: "\"${SRCROOT}/scripts/embed-tool.sh\" dolt"
         inputFiles:
           - $(SRCROOT)/Vendor/dolt/dolt
+          - $(SRCROOT)/Vendor/dolt/LICENSES
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dolt
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/dolt-LICENSES.txt
       - name: Embed bd
         script: "\"${SRCROOT}/scripts/embed-tool.sh\" bd"
         inputFiles:
           - $(SRCROOT)/Vendor/bd/bd
           - $(SRCROOT)/Vendor/bd/LICENSE
+          - $(SRCROOT)/Resources/Licenses/bd-libraries-LICENSES.txt
+          - $(SRCROOT)/scripts/fetch-bd.sh
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/bd
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/bd-LICENSE.txt
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/bd-libraries-LICENSES.txt
+  AppModelTests:
+    # Compiles the model itself instead of loading the app: the tests must never start the app, which would open the
+    # user's projects. Notifier.swift and LiveServices.swift stay out, so the tests can't reach anything of the user.
+    type: bundle.unit-test
+    platform: macOS
+    configFiles:
+      Debug: Config/App.xcconfig
+      Release: Config/App.xcconfig
+    settings:
+      PRODUCT_NAME: AppModelTests
+      PRODUCT_MODULE_NAME: AppModelTests
+      PRODUCT_BUNDLE_IDENTIFIER: uz.dkamaloff.beads.app-model-tests
+    sources:
+      - Tests/AppModelTests
+      - App/AppModel.swift
+      - App/AppModel+Editing.swift
+      - App/AppServices.swift
+      - App/EditDialogs.swift
+      - App/IssueEditing.swift
+      - App/Style.swift
+    dependencies:
+      - package: BeadsKit
 schemes:
   BeadsDesktop:
     # Every Xcode action uses Debug: running from Xcode always launches "BeadsDesktop Debug".
@@ -60,7 +87,8 @@ schemes:
       config: Debug
     test:
       config: Debug
-      targets: []
+      targets:
+        - AppModelTests
     profile:
       config: Debug
     analyze:

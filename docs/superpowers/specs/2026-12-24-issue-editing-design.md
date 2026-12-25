@@ -95,7 +95,7 @@ until hovered **[call]**.
   and assignee read-only (no dragging either). Its priority, type and labels stay editable **[call]**.
 - **Type:** the nine core types (task, bug, feature, chore, epic, decision, spike, story, milestone) plus custom types
   already used in the project. System types (message, molecule, gate, event) are shown read-only.
-- **Assignee:** "Me" (once the app knows the user's name for this project), "Nobody", names already used in the project, "Other…" with a text field.
+- **Assignee:** "Me" (once the app knows the user's name for this project), "Nobody", names already used in the project (creators, too), "Other…" with a text field.
 - **Labels:** remove with ×; add from the project's labels or type a new one. Labels are trimmed and must not be empty
   or contain a comma (`bd` splits on commas).
 
@@ -186,11 +186,13 @@ not simply show the first line.
   mode. A banner offers **Retry** and **Discard**.
 - **The project becomes read-only** while edits wait (the key has no write access, another schema, the bundled `bd` does
   not work, an app update supports a different schema): the edits are dropped, and a message lists them with the reason
-  **[call]**. After "no write access" the project stays read-only until the app restarts.
+  **[call]**. After "no write access" the project stays read-only until the app restarts or the project
+  gets another SSH key.
 - **While another project is on screen**, the project's row in the sidebar has a mark if there are messages or edits
   that could not be sent. Its help text says which, with the first line of the error. The mark goes away when the
   messages are closed and sending works again.
 - **Quitting with pending edits** is allowed: they are saved on disk and sent after the next launch **[call]**.
+  Edits that were pushed but not synced yet are saved as well, so that the next sync doesn't announce them as news.
 - **Removing a project with pending edits** asks first, because they would be lost.
 
 The user's own edits produce no notifications and no "changed" highlight.
@@ -236,7 +238,8 @@ had closed went back to in progress that way. Re-applying lets the app see the c
 For all pending edits of a project:
 
 1. **Refresh** the working copy with the bundled `dolt`: fetch and hard-reset to the remote's `main`, or clone if there
-   is no copy. A copy that cannot be refreshed is deleted and cloned again.
+   is no copy. A copy that cannot be refreshed is cloned again and replaced when the clone is complete: the reason
+   may also be git or the connection. A clone or a fetch may take 30 minutes, a push 10. A complete clone is kept if `bd init` fails after it, and the next try only fetches into it.
 2. **Check** with `dolt`, before any `bd` command runs, that beads tables are real tables, not views (the reader's
    rule), and that the schema version is the supported one. beads' own views `ready_issues` and `blocked_issues` are
    expected, with exactly the text `bd` gives them. If the check fails, stop: the project becomes read-only.
@@ -255,7 +258,10 @@ For all pending edits of a project:
    publishes only commits. `bd` 1.4.2 should not upgrade a database without consent; this is
    the second safety net. If the version changed, delete the copy and stop. Nothing has been published at this point.
 5. **Push** with `dolt`. If it is rejected because someone else pushed, go back to step 1. After 3 rejections in a row,
-   treat it as a remote error.
+   treat it as a remote error. Whether there is anything to push is decided by the remote's `main`: a commit left in the
+   copy by a failed push is not saved. If the push fails and neither the remote nor the connection is to blame, the copy
+   is deleted. After a push, a copy with more than 10 MB of new data is compacted with `DOLT_GC` (100 to 180 edits,
+   less than a second).
 6. **Sync** the project the normal way. The edits stop being "pending" with the first sync that starts after the push.
 
 **`bd` never uses the network.** `dolt` clones, fetches and pushes; `bd` only edits the local copy. Tested offline with
@@ -313,8 +319,10 @@ The database comes from an untrusted repository, and `bd` is a new program that 
   it: triggers, stored procedures, events, generated columns, and any expression default, CHECK constraint or view whose
   text is not one that `bd` 1.4.2 creates. This matters: a generated column with `LOAD_FILE('…')` made an ordinary edit
   publish a file from the user's Mac (reproduced).
-- As a second line, `bd`'s sandbox also denies reading the usual places for other people's files outside the home folder:
-  shared temporary folders except its own, `/Volumes`, `/Users`.
+- As a second line, `bd` and the `dolt` that reads the data can read only what they need: their own folders and program,
+  Apple's system folders and the time zone (dolt fills in dates in local time). `bd` gets the real git, found with
+  `xcrun --find git`, because `/usr/bin/git` looks for it in places that are closed. Amended after stage 1: at first only
+  the usual places for the user's files were closed.
 - What runs in the sandbox must not reach the unsandboxed `dolt` that follows. The git repository `dolt` keeps inside the
   database folder and the file with the push address are not writable from the sandbox, and the address is compared again
   before each push.

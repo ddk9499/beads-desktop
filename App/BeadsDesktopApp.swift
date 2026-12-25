@@ -6,7 +6,7 @@ import UserNotifications
 /// when the window is closed or when macOS restores the app without one.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    let model = AppModel()
+    let model = AppModel(services: .live)
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         // Must be set before launch finishes to receive the click that launched the app.
@@ -61,6 +61,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @SceneStorage("selectedProject") private var selectionRaw: String?
     @State private var showingAdd = false
+    /// The project whose SSH key the user wants to change.
+    @State private var keyProject: Project?
     @State private var dialogs = EditDialogs()
 
     private var selection: Binding<UUID?> {
@@ -80,6 +82,7 @@ struct RootView: View {
                                     Link("Open on \(project.remote.host)", destination: url)
                                 }
                                 Button("Name in beads…") { Task { await model.askName(for: project.id, asking: dialogs) } }
+                                Button("SSH key…") { keyProject = project }
                                 Divider()
                                 Button("Remove", role: .destructive) {
                                     Task { await model.removeProject(project.id, asking: dialogs) }
@@ -116,8 +119,9 @@ struct RootView: View {
             }
         }
         .sheet(isPresented: $showingAdd) {
-            AddProjectSheet { selection.wrappedValue = $0 }
+            ProjectSheet { selection.wrappedValue = $0 }
         }
+        .sheet(item: $keyProject) { ProjectSheet(changingKeyOf: $0) }
         .environment(dialogs)
         .presenting(dialogs)
         .onChange(of: model.projects.map(\.id)) { _, ids in dialogs.cancelAll(except: Set(ids)) }

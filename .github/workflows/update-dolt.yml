@@ -69,6 +69,7 @@ jobs:
 
       - name: Test (new dolt reads the fixture and writes one working copy in turns with bd, sandbox, …)
         working-directory: Packages/BeadsKit
+        shell: bash # with pipefail, unlike the default: otherwise `tee` hides failing tests
         run: swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
 
       - name: Debug build (embeds and signs dolt and bd)

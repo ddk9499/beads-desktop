@@ -3,13 +3,14 @@ import Foundation
 /// Filesystem locations used by the app. Everything is keyed by bundle id, never by the display name,
 /// so renaming the app keeps user data.
 public struct AppPaths: Sendable {
-    /// `~/Library/Application Support/<bundle id>`
+    /// `~/Library/Application Support/<bundle id>`, as a path without links.
     public let root: URL
     /// Short directory for ssh ControlMaster sockets (Unix socket paths are limited to 104 bytes).
     public let sshControlDir: URL
 
     public init(root: URL, sshControlDir: URL) {
-        self.root = root
+        // The home folder, for example, may be a link to another volume, which the sandbox would not let the tools follow.
+        self.root = URL(filePath: root.realPath, directoryHint: .isDirectory)
         self.sshControlDir = sshControlDir
     }
 
@@ -91,8 +92,8 @@ public struct ToolEnvironment: Sendable {
     public let doltExecutable: URL
     /// The bundled `bd`; `nil` = not available, every project is read-only.
     public let bdExecutable: URL?
-    /// The user's home folder, which sandboxed tools can't read.
-    var home = URL(filePath: NSHomeDirectory(), directoryHint: .isDirectory)
+    /// Finds the git of Xcode or the Command Line Tools.
+    var xcrunExecutable = URL(filePath: "/usr/bin/xcrun")
 
     public init(paths: AppPaths, gitExecutable: URL = URL(filePath: "/usr/bin/git"),
                 sshExecutable: URL = URL(filePath: "/usr/bin/ssh"), doltExecutable: URL,
@@ -100,8 +101,9 @@ public struct ToolEnvironment: Sendable {
         self.paths = paths
         self.gitExecutable = gitExecutable
         self.sshExecutable = sshExecutable
-        self.doltExecutable = doltExecutable
-        self.bdExecutable = bdExecutable
+        // The app may have been started through a link, which the sandbox of these two would not let them follow.
+        self.doltExecutable = URL(filePath: doltExecutable.realPath)
+        self.bdExecutable = bdExecutable.map { URL(filePath: $0.realPath) }
     }
 
     /// ssh options as argv (used directly for `ssh -T`, and joined into GIT_SSH_COMMAND for git).

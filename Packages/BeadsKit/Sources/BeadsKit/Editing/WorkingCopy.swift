@@ -36,6 +36,9 @@ public struct WorkingCopy: Sendable {
     public let workspace: URL
     /// A clone in progress; renamed to `workspace` when complete, so a killed one never looks usable.
     private let staging: URL
+    /// The database of a complete clone that did not become a workspace, because `bd init` failed. Nothing else gets this
+    /// name: a clone that was stopped looks almost the same.
+    private let download: URL
     /// TMPDIR of this project's network commands. A killed push leaves index files there, and only a directory that no
     /// other project uses can be emptied safely.
     private let temporaryDirectory: URL
@@ -45,6 +48,7 @@ public struct WorkingCopy: Sendable {
         self.remote = remote
         workspace = projectDir.appending(path: "workspace", directoryHint: .isDirectory)
         staging = projectDir.appending(path: "workspace-new", directoryHint: .isDirectory)
+        download = projectDir.appending(path: "workspace-clone", directoryHint: .isDirectory)
         temporaryDirectory = projectDir.appending(path: "workspace-tmp", directoryHint: .isDirectory)
     }
 
@@ -61,21 +65,22 @@ public struct WorkingCopy: Sendable {
     /// no `bd` to make a workspace with.
     public func refresh() async throws {
         try await reportingErrors {
-            if clonedURL == remote.url, try await update() { return }
+            if try await update(database, finally: { try await adoptProjectID(in: workspace) }) { return }
             try await clone()
         }
     }
 
-    /// Fetches into the existing copy; `false` if the copy itself is unusable.
-    private func update() async throws -> Bool {
+    /// Makes an existing clone equal to the remote's `main`; `false` if it is unusable or there is none.
+    private func update(_ database: URL, finally finish: () async throws -> Void = {}) async throws -> Bool {
+        guard Self.clonedURL(of: database) == remote.url else { return false }
         do {
             // Without the branch name dolt succeeds even if the remote's data is gone, and the next push would publish
             // it again.
-            try await dolt("fetch", ["origin", "main"], in: database)
-            try await hardReset(to: Self.remoteMain)
-            try await adoptProjectID(in: workspace)
+            try await dolt("fetch", ["origin", "main"], in: database, timeout: Self.downloadTimeout)
+            try await hardReset(database, to: Self.remoteMain)
+            try await finish()
             return true
-        } catch let failure as DoltFailure where failure.isRemoteTrouble {
+        } catch let failure as DoltFailure where failure.hasOutsideCause {
             throw failure
         } catch let error as WorkingCopyError {
             throw error
@@ -86,8 +91,8 @@ public struct WorkingCopy: Sendable {
         }
     }
 
-    /// Address the copy was cloned from; `nil` if there is no copy.
-    private var clonedURL: String? {
+    /// Address a database was cloned from; `nil` if there is no database.
+    private static func clonedURL(of database: URL) -> String? {
         struct RepoState: Decodable {
             struct Remote: Decodable { let url: String }
             let remotes: [String: Remote]
@@ -99,23 +104,36 @@ public struct WorkingCopy: Sendable {
 
     /// `bd init --remote` could clone as well, but it needs the network and may upgrade the schema. So `bd` makes an
     /// empty workspace, and the database in it is replaced by a clone made with `dolt`.
+    ///
+    /// An older copy or download stays until there is a new one: if they can't be updated, the reason may also be git or
+    /// the connection, and then the clone fails, too.
     private func clone() async throws {
         let bd = BdClient(env: env)
         try bd.executable()
         let fm = FileManager.default
-        delete()
+        try? fm.removeItem(at: staging)
         defer { try? fm.removeItem(at: staging) }
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
 
         // Before `bd init`, which takes seconds: offline this fails at once.
-        let clone = staging.appending(path: "clone", directoryHint: .isDirectory)
-        try await dolt("clone", ["--branch=main", remote.url, clone.path], in: staging)
+        if try await !update(download) {
+            let clone = staging.appending(path: "clone", directoryHint: .isDirectory)
+            do {
+                try await dolt("clone", ["--branch=main", remote.url, clone.path], in: staging, timeout: Self.downloadTimeout)
+            } catch let failure as DoltFailure where failure.hasNoData {
+                delete()
+                throw failure
+            }
+            try? fm.removeItem(at: download)
+            try fm.moveItem(at: clone, to: download)
+        }
         let fresh = staging.appending(path: "workspace", directoryHint: .isDirectory)
         try fm.createDirectory(at: fresh, withIntermediateDirectories: true)
         try await bd.initWorkspace(at: fresh)
         try fm.removeItem(at: BdClient.database(in: fresh))
-        try fm.moveItem(at: clone, to: BdClient.database(in: fresh))
+        try fm.moveItem(at: download, to: BdClient.database(in: fresh))
         try await adoptProjectID(in: fresh)
+        try? fm.removeItem(at: workspace)
         try fm.moveItem(at: fresh, to: workspace)
     }
 
@@ -149,17 +167,37 @@ public struct WorkingCopy: Sendable {
 
     /// Throws `.rejected` if someone else pushed first, `.readOnly(.noWriteAccess)` if the key may not write. After any
     /// other error the push may still have arrived: `refresh`, then ask `remoteContains`.
+    ///
+    /// If neither the remote nor the connection is to blame, the copy is deleted: the next push from it would fail as well.
     public func push() async throws {
         try await reportingErrors {
-            guard clonedURL == remote.url else {
+            guard Self.clonedURL(of: database) == remote.url else {
                 throw WorkingCopyError.failed("The local copy belongs to another address, so nothing was pushed.")
             }
             do {
                 try await dolt("push", ["origin", "main"], in: database)
             } catch let failure as DoltFailure {
+                if case .failed = failure.pushError, !failure.hasOutsideCause { delete() }
                 throw failure.pushError
             }
         }
+    }
+
+    /// Bytes of new data after which `compact` does something: 100 to 180 edits.
+    private static let compactionThreshold = 10_000_000
+
+    /// Dolt keeps every state its tables went through, about 0.1 MB for each edit, until it is told to clean up. That takes
+    /// less than a second and moves what is left to `oldgen`. (Its git cache of the remote it cleans once a day by itself.)
+    /// A failure does no harm.
+    public func compact() async {
+        let files = try? FileManager.default.contentsOfDirectory(
+            at: database.appending(path: ".dolt/noms"), includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey])
+        let sizes = (files ?? []).compactMap { file -> Int? in
+            let values = try? file.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
+            return values?.isRegularFile == true ? values?.fileSize : nil
+        }
+        guard sizes.reduce(0, +) > Self.compactionThreshold else { return }
+        _ = try? await DoltClient(env: env).query(["CALL DOLT_GC()"], in: database)
     }
 
     // MARK: - Local state
@@ -230,18 +268,18 @@ public struct WorkingCopy: Sendable {
     public func reset(to commit: String) async throws {
         try await reportingErrors {
             guard Self.isCommitHash(commit) else { throw DoltError.queryFailed("invalid commit \(commit)") }
-            try await hardReset(to: commit)
+            try await hardReset(database, to: commit)
         }
     }
 
     /// Runs as sandboxed SQL: unlike the network commands it needs nothing outside the database.
-    private func hardReset(to revision: String) async throws {
+    private func hardReset(_ database: URL, to revision: String) async throws {
         // A reset keeps tables that were never committed; `DOLT_CLEAN` drops them, except those beads keeps local.
         _ = try await DoltClient(env: env).query(["CALL DOLT_RESET('--hard', '\(revision)')", "CALL DOLT_CLEAN()"], in: database)
     }
 
     public func delete() {
-        for directory in [workspace, staging, temporaryDirectory] { try? FileManager.default.removeItem(at: directory) }
+        for directory in [workspace, staging, download, temporaryDirectory] { try? FileManager.default.removeItem(at: directory) }
     }
 
     /// Dolt writes hashes in base32. They are spliced into SQL, so nothing else may pass.
@@ -251,9 +289,12 @@ public struct WorkingCopy: Sendable {
 
     // MARK: - Running dolt
 
+    /// Long, because a database may be big, and a stopped download starts over.
+    private static let downloadTimeout: TimeInterval = 1800
+
     /// Runs a dolt command that talks to the remote, with the project's key like every `git` call. No sandbox: ssh needs
     /// the network, the key and the shared connection.
-    private func dolt(_ command: String, _ arguments: [String], in directory: URL) async throws {
+    private func dolt(_ command: String, _ arguments: [String], in directory: URL, timeout: TimeInterval = 600) async throws {
         if let key = remote.identity.privateKeyPath, !FileManager.default.isReadableFile(atPath: key) {
             throw WorkingCopyError.failed(RemoteError.keyFileMissing(path: key).description)
         }
@@ -272,9 +313,9 @@ public struct WorkingCopy: Sendable {
             ]) { $1 }
         let out: ProcessOutput
         do {
-            // Long: a clone may be big, and dolt repeats a refused push for about 16 s before it gives up.
+            // Even a refused push takes a while: dolt repeats it for about 16 s before it gives up.
             out = try await ProcessRunner.run(env.doltExecutable, [command] + arguments, environment: environment,
-                                              currentDirectory: directory, timeout: 600)
+                                              currentDirectory: directory, timeout: timeout)
         } catch {
             // Not finished: that is about the connection, not about the copy.
             throw WorkingCopyError.failed("\(error)")
@@ -352,8 +393,8 @@ struct StoredSQL: Hashable, Decodable {
         kind == Self.columnDefault ? StoredSQL(kind: kind, name: "", body: body) : self
     }
 
-    /// All SQL in a database made by the bundled `bd`; a test compares it with a new one. Databases that were migrated from
-    /// an older schema have the same texts.
+    /// All SQL in a database made by the bundled `bd`; a test compares it with a new one. Databases that it migrated from
+    /// an older schema have the same texts: checked with releases from 0.56 on, the first with Dolt on macOS.
     static let createdByBd: Set<StoredSQL> = {
         let defaults = [
             "DEFAULT_GENERATED: CURRENT_TIMESTAMP",
@@ -471,21 +512,31 @@ struct DoltFailure: Error {
             .joined(separator: "\n")
     }
 
-    /// The remote could not be reached or refused access, so the local copy is not to blame. git ends every such
-    /// message, whatever the cause, with this line.
-    var isRemoteTrouble: Bool { output.contains("Could not read from remote repository") }
+    /// Git doesn't work, or the remote could not be reached, refused, or the connection broke off: the local copy is not to
+    /// blame.
+    var hasOutsideCause: Bool {
+        guard case .gitFailed = RemoteError.classify(stderr: output, command: command) else { return true }
+        // git ends every message about a connection that was never made with the first; the next ones are about one that was.
+        return ["Could not read from remote repository", "the remote end hung up", "early EOF", "unexpected disconnect",
+                "expected flush after ref listing", "[remote rejected]", "remote error:", "Xcode license"]
+            .contains { output.contains($0) }
+    }
+
+    /// The remote was reached, and somebody removed the beads data there.
+    var hasNoData: Bool { output.contains("contains no Dolt data") }
 
     var error: WorkingCopyError {
-        if output.contains("contains no Dolt data") { return .failed(RemoteError.noBeadsData.description) }
+        if hasNoData { return .failed(RemoteError.noBeadsData.description) }
         let cause = RemoteError.classify(stderr: output, command: command)
         if case let .gitFailed(command, detail) = cause { return .failed("dolt \(command) failed.\n\(detail)") }
         return .failed(cause.description)
     }
 
-    /// The meaning of the failure if the command was a push. Substrings, most specific first: `isRemoteTrouble` holds
+    /// The meaning of the failure if the command was a push. Substrings, most specific first: `hasOutsideCause` holds
     /// for a refused write as well.
     var pushError: WorkingCopyError {
-        if output.contains("(non-fast-forward)") { return .rejected }
+        // The second: others were faster at each of dolt's own attempts.
+        if output.contains("(non-fast-forward)") || output.contains("(stale info)") { return .rejected }
         // GitHub's words for a user without write access, a read-only deploy key and an archived repository.
         let refusals = [/Permission to \S+ denied to/, /marked as read only/, /archived so it is read-only/]
         if refusals.contains(where: { output.contains($0) }) { return .readOnly(.noWriteAccess) }

@@ -169,3 +169,12 @@ private actor RemoteTemplates {
         return Template(repository: repository, ids: ids)
     }
 }
+
+/// Waits without blocking a thread: what makes the file needs one.
+func waitForFile(_ file: URL) async throws {
+    let deadline = ContinuousClock.now + .seconds(180)
+    while !FileManager.default.fileExists(atPath: file.path) {
+        try #require(ContinuousClock.now < deadline, "\(file.lastPathComponent) did not appear")
+        try await Task.sleep(for: .milliseconds(20))
+    }
+}

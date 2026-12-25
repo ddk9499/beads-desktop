@@ -38,12 +38,17 @@ public actor SyncService {
         return (try await reader.read(snapshot: url, commit: commit), url)
     }
 
+    /// Cancelling a caller stops the sync, also for others who wait for the same one.
     public func sync(_ project: Project) async throws -> SyncOutcome {
-        if let running = inFlight[project.id] { return try await running.value }
+        if let running = inFlight[project.id] { return try await Self.outcome(of: running) }
         let task = Task { try await self.performSync(project) }
         inFlight[project.id] = task
         defer { inFlight[project.id] = nil }
-        return try await task.value
+        return try await Self.outcome(of: task)
+    }
+
+    private static func outcome(of sync: Task<SyncOutcome, any Error>) async throws -> SyncOutcome {
+        try await withTaskCancellationHandler { try await sync.value } onCancel: { sync.cancel() }
     }
 
     /// Cancels a running sync of the project (if any) and waits until it has stopped touching its files.

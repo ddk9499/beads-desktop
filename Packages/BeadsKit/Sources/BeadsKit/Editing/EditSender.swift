@@ -58,6 +58,7 @@ public actor EditSender {
                     await willPush(ids, commit)
                     try Task.checkCancellation()
                     do { try await copy.push() } catch WorkingCopyError.rejected { continue }
+                    await copy.compact()
                 }
                 // Not earlier: until now `.saved` meant saved in the copy, and another round may judge differently.
                 report.outcomes.merge(round.outcomes) { $1 }
@@ -86,8 +87,7 @@ public actor EditSender {
     /// - Returns: what holds once `commit` is on the remote; `nil` = nothing to push, it holds already.
     private func apply(_ edits: [IssueEdit],
                        to copy: WorkingCopy) async throws -> (outcomes: [UUID: EditOutcome], commit: String?) {
-        let start = try await copy.head()
-        var head = start
+        var head = try await copy.head()
         var board = try await readBoard(of: copy)
         var outcomes: [UUID: EditOutcome] = [:]
         var bdHasRun = false
@@ -116,7 +116,8 @@ public actor EditSender {
             }
         }
         if bdHasRun { try await inspectAfterEdits(copy) }
-        return (outcomes, head == start ? nil : head)
+        // Compared with the remote itself: what is only in the copy must not count as saved.
+        return (outcomes, try await copy.remoteContains(head) ? nil : head)
     }
 
     /// Runs the commands of an edit up to the first that fails, and returns the reason `bd` gave for it.

@@ -36,8 +36,8 @@ remote error, edits wait and are retried (also after a restart), with **Retry** 
 project becomes read-only while edits wait, they are dropped, and a message lists them with the reason.
 
 The SSH key needs write access to the repository. After a push was refused for lack of it, the project stays read-only
-("no write access"). Once the key has got access, restart the app. To use another key, remove the project and add it
-again.
+("no write access"). Once the key has got access, restart the app. To use another key, right-click the project in the
+sidebar and choose "SSH key…", or add the repository again with that key.
 
 **Your name.** beads records who made each change, so use the same name as your terminal and agents. It is set per
 project: if a known name (the one used in another project, or your global git `user.name`) already occurs in the
@@ -142,7 +142,9 @@ must pass before a `dolt` update is merged.
 2. `scripts/fetch-bd.sh`, then `swift test`. If `reportsTheSchemaItWrites` fails with "not in the allow-list", the new
    `bd` creates SQL (a view, a default, a constraint) that the app would refuse in every project. Look at what is new
    and what it does, then extend `StoredSQL.createdByBd`.
-3. Check the schema, `latest_schema_migration` in the output of the command below. It runs in an empty folder with a
+3. `scripts/collect-bd-licenses.sh` (needs Go: `brew install go`), and commit `Resources/Licenses/`: the licences of the
+   libraries in `bd` ship with the app. The build fails if they are those of another version.
+4. Check the schema, `latest_schema_migration` in the output of the command below. It runs in an empty folder with a
    throwaway `HOME`, because `bd` writes settings there and looks for a beads workspace around the current folder. If
    the schema is new, the app will edit only projects at that schema: projects still on the old one become read-only
    for users until they upgrade them. Say so in the release notes, and extend `BeadsReader.testedSchemaVersions` if it
@@ -175,14 +177,16 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 
 ## CI
 
-`.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests and a Debug build on every pull
-request to `main` and every push to `main`. "Tests and build" is a required status check for merging into `main`.
-Dolt-update PRs (opened by a bot, which doesn't trigger workflows) start it themselves.
+`.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests, a Debug build and the tests of the app
+model on every pull request to `main` and every push to `main`. "Tests and build" is a required status check for merging
+into `main`. Dolt-update PRs (opened by a bot, which doesn't trigger workflows) start it themselves.
 
 All macOS jobs use GitHub's macOS 27 image (label `xcode-27`) with its default Xcode. The app also supports macOS 26,
 but nothing in CI tests it there: check a release on macOS 26 by hand.
 
 ## Tests
+
+There are two sets: BeadsKit (`Packages/BeadsKit/Tests`) and the app model (`Tests/AppModelTests`).
 
 ```sh
 cd Packages/BeadsKit
@@ -205,6 +209,19 @@ Suites that need `Vendor/dolt/dolt` or `Vendor/bd/bd` are skipped without them: 
 Mark a new suite that runs either tool with `.toolTurns`: only a few such tests run at once, because on a Mac with few
 cores many of them together run into the app's own time limits.
 
+The app model decides when to sync, send, ask and notify. Its tests run in Xcode with ⌘U, or, from the repository's
+folder after `xcodegen generate`:
+
+```sh
+xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
+  -derivedDataPath build/DerivedData test
+```
+
+They take seconds, never start the app, and need no network, `dolt` or `bd` (but the command builds the app as well, which
+needs both). The remote, the tools, the notifications and the time are fakes (`Tests/AppModelTests/Fakes.swift`); each
+test has a data folder and settings of its own. What the model gets from outside is listed in `App/AppServices.swift`: put
+anything new that it talks to there, too, and the real one into `App/LiveServices.swift`, which the tests don't compile.
+
 ## How it works
 
 1. `git ls-remote <repo> refs/dolt/data` (SSH, multiplexed) — cheap change check.
@@ -218,16 +235,17 @@ Sending edits uses a hidden working copy per project (`projects/<id>/workspace/`
    version.
 2. The bundled `bd` re-applies each pending edit, unless somebody else changed what it depends on. `bd` has no network.
 3. `dolt` repeats the whole check, makes sure that nothing is left uncommitted, and pushes; if someone else pushed
-   first, start again from 1.
+   first, start again from 1. A copy that has grown by more than 10 MB is compacted afterwards.
 4. A normal sync follows. The app never merges and never upgrades a schema.
 
 Data from the remote is untrusted:
 - tree entries are validated (plain files only, strict names, size/count limits, known manifest format);
 - only base tables are read — if a beads table is replaced by a SQL VIEW (code dolt would run) the snapshot is refused;
 - reading with `dolt` and every `bd` command run under `sandbox-exec`: no network, writes only to the app's own
-  snapshot or working copy and private config folders, no reads in `/Users`, `/Volumes` and shared temporary folders
-  except the paths they need; collected output is capped and runaway processes are killed (SIGTERM → SIGKILL). Only
-  `git` and `dolt` clone, fetch and push reach the remote;
+  snapshot or working copy and private config folders. They can read only those, macOS itself (system programs and
+  libraries, the time zone), their own program and, for `bd`, the git of Xcode or the Command Line Tools; everything else
+  on the Mac is closed. Collected output is capped and runaway processes are killed (SIGTERM → SIGKILL). Only `git` and
+  `dolt` clone, fetch and push reach the remote, and these run without a sandbox;
 - `bd` gets a cleared environment and a private `HOME`. Before it opens the working copy, all SQL that `bd` itself does
   not create is refused: views, triggers, procedures, events, generated columns, expression defaults, expression indexes
   and CHECK constraints, and also nonlocal tables (they live on another branch). Such a project is read-only;
