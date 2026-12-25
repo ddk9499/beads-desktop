@@ -5,7 +5,7 @@ DOLT_VERSION="2.8.4"
 DOLT_SHA256="88ff2609831cbba73b25d26b6ce72ce77f7b128ee90f955c75a7db0213d9791a"  # dolt-darwin-arm64.tar.gz
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/Vendor/dolt"
-if [ -x "$OUT/dolt" ] && "$OUT/dolt" version 2>/dev/null | grep -q "dolt version $DOLT_VERSION"; then
+if [ -x "$OUT/dolt" ] && [ -f "$OUT/LICENSES" ] && "$OUT/dolt" version 2>/dev/null | grep -q "dolt version $DOLT_VERSION"; then
   echo "dolt $DOLT_VERSION already present"; exit 0
 fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT

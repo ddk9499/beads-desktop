@@ -40,8 +40,10 @@ targets:
         script: "\"${SRCROOT}/scripts/embed-tool.sh\" dolt"
         inputFiles:
           - $(SRCROOT)/Vendor/dolt/dolt
+          - $(SRCROOT)/Vendor/dolt/LICENSES
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(CONTENTS_FOLDER_PATH)/Helpers/dolt
+          - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Licenses/dolt-LICENSES.txt
       - name: Embed bd
         script: "\"${SRCROOT}/scripts/embed-tool.sh\" bd"
         inputFiles:

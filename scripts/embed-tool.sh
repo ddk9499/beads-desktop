@@ -15,9 +15,11 @@ install -m 0755 "$SRC" "$DEST_DIR/$NAME"
 IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:--}"
 [ -z "$IDENTITY" ] && IDENTITY="-"
 codesign --force --options runtime --timestamp=none --sign "$IDENTITY" "$DEST_DIR/$NAME"
-# bd is MIT-licensed: its notice ships with the binary.
-if [ "$NAME" = bd ]; then
-  LICENSES_DIR="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Licenses"
-  mkdir -p "$LICENSES_DIR"
-  install -m 0644 "${SRCROOT}/Vendor/bd/LICENSE" "$LICENSES_DIR/bd-LICENSE.txt"
-fi
+# The tool's licence ships with the binary. dolt's file also holds those of the libraries in it.
+case "$NAME" in
+  bd) LICENSE=LICENSE ;;
+  dolt) LICENSE=LICENSES ;;
+esac
+LICENSES_DIR="${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Licenses"
+mkdir -p "$LICENSES_DIR"
+install -m 0644 "${SRCROOT}/Vendor/$NAME/$LICENSE" "$LICENSES_DIR/$NAME-$LICENSE.txt"
