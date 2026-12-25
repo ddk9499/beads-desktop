@@ -15,7 +15,8 @@ struct BoardView: View {
     /// The type of this board's dragged cards. Every board has its own, so nothing else can be dropped on it: not a card
     /// from another window, where the same id can be another project's issue, and nothing from other apps.
     @State private var cardType = UTType(tag: UUID().uuidString, tagClass: .filenameExtension, conformingTo: .data)
-    /// Set from the start of a drag until the card is dropped or the drag is cancelled.
+    /// Set from the start of a drag until the card is dropped or the drag is cancelled. The column under the pointer is
+    /// for `DropHighlight` alone: read here, it would evaluate the whole board again for every column on the way.
     @State private var drag: CardDrag?
 
     var body: some View {
@@ -32,7 +33,9 @@ struct BoardView: View {
                                 .buttonStyle(.link).font(.caption).padding(.vertical, 6)
                         }
                     }
-                    .overlay { dropHighlight(entry.column) }
+                    .overlay {
+                        if let drag, change(on: entry.column) != nil { DropHighlight(column: entry.column, drag: drag) }
+                    }
                     .onDrop(of: cardType.map { [$0] } ?? [], delegate: ColumnDropDelegate(
                         accepts: { change(on: entry.column) != nil },
                         pointed: { isPointed in
@@ -93,15 +96,6 @@ struct BoardView: View {
         editing.perform(.status(status), issue)
     }
 
-    @ViewBuilder private func dropHighlight(_ column: BoardColumn) -> some View {
-        if change(on: column) != nil {
-            let isPointed = drag?.column == column
-            RoundedRectangle(cornerRadius: 10)
-                .strokeBorder(Color.accentColor.opacity(isPointed ? 1 : 0.45), lineWidth: isPointed ? 3 : 1.5)
-                .allowsHitTesting(false)
-        }
-    }
-
     private var doneWindowMenu: some View {
         Menu {
             Picker("Closed within", selection: $doneWindowDays) {
@@ -143,10 +137,26 @@ struct BoardView: View {
 }
 
 /// A card on its way to another column.
-private struct CardDrag {
+@MainActor @Observable
+private final class CardDrag {
     let issueID: String
     /// The column under the pointer.
     var column: BoardColumn?
+
+    init(issueID: String) { self.issueID = issueID }
+}
+
+/// Marks a column that accepts the dragged card, more strongly while the pointer is on it.
+private struct DropHighlight: View {
+    let column: BoardColumn
+    let drag: CardDrag
+
+    var body: some View {
+        let isPointed = drag.column == column
+        RoundedRectangle(cornerRadius: 10)
+            .strokeBorder(Color.accentColor.opacity(isPointed ? 1 : 0.45), lineWidth: isPointed ? 3 : 1.5)
+            .allowsHitTesting(false)
+    }
 }
 
 /// Lets the cards of a column be picked up.
