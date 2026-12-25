@@ -208,7 +208,7 @@ final class AppModel {
         guard let env else { throw CocoaError(.featureUnsupported) }
         let remote = try RemoteURL.parse(address)
         let identity = SSHIdentity(privateKeyPath: keyPath)
-        async let account = Result { try await SSHProbe(env: env).account(host: remote.host, user: remote.user, identity: identity) }
+        async let account = Result { try await SSHProbe(env: env).account(on: remote, identity: identity) }
         async let data = Result { try await GitClient(env: env).remoteDataRef(remote, identity: identity) }
         return await AccessCheck(account: account, data: data)
     }

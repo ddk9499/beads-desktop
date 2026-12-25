@@ -306,6 +306,30 @@ enum Offline {
     }
 }
 
+@Suite struct SSHProbeTests {
+    @Test(.enabled(if: LoopbackSSH.isAvailable)) func asksTheServerOnItsOwnPort() async throws {
+        let (env, root) = try Offline.makeEnv()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let server = try LoopbackSSH(serving: root.appending(path: "none.git"), in: root)
+        defer { server.stop() }
+        try server.trust(in: env)
+        #expect(try await SSHProbe(env: env).account(on: server.remote, identity: server.identity) == "u")
+        #expect(server.loginCount == 1)
+    }
+
+    /// Servers on a port of their own are rarely GitHub.
+    @Test(arguments: [
+        ("Hi octo-cat! You've successfully authenticated, but GitHub does not provide shell access.", "octo-cat"),
+        ("Hi there, ann.b! You've successfully authenticated with the key named mac, but Gitea does not provide shell access.", "ann.b"),
+        ("Welcome to GitLab, @ann_b!", "ann_b"),
+        ("Welcome to GitLab, Anonymous!", nil),
+        ("Hi there! You've successfully authenticated with an SSH deploy key.", nil),
+        ("git@example.com: Permission denied (publickey).", nil),
+    ]) func findsTheAccountInTheGreeting(greeting: String, account: String?) {
+        #expect(SSHProbe.account(in: greeting) == account)
+    }
+}
+
 @Suite struct PollSchedulerTests {
     let a = UUID(), b = UUID()
     let t0 = Date(timeIntervalSince1970: 1_000_000)
