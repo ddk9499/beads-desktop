@@ -509,6 +509,13 @@ private enum Fixture {
             """)
     }
 
+    @Test func notSentShowsTheFirstLineOrEverything() {
+        let failure = "Network error.\nssh: connect to host …"
+        #expect(EditMessages.notSent(1, because: failure) == "1 change is not sent yet. Network error.")
+        #expect(EditMessages.notSent(2, because: failure, inFull: true)
+            == "2 changes are not sent yet. Network error.\nssh: connect to host …")
+    }
+
     @Test func longListsAreCut() {
         let ids = (1...8).map { "bd-\($0)" }
         let reasons = Set(ids.map(ConfirmationReason.openChild))

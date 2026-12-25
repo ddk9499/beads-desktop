@@ -230,13 +230,10 @@ struct UnsentBanner: View {
     let discard: () -> Void
     @State private var expanded = false
 
-    /// The first line says what is wrong, the rest is what a tool printed.
-    private var summary: String { String(failure.prefix { !$0.isNewline }) }
-
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "arrow.up.circle.badge.clock").foregroundStyle(.orange)
-            Text("\(count == 1 ? "1 change is" : "\(count) changes are") not sent yet. \(expanded ? failure : summary)")
+            Text(EditMessages.notSent(count, because: failure, inFull: expanded))
                 .font(.caption).textSelection(.enabled)
                 .lineLimit(expanded ? nil : 1)
             Spacer()

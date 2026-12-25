@@ -72,7 +72,8 @@ struct RootView: View {
             List(selection: selection) {
                 Section("Projects") {
                     ForEach(model.projects) { project in
-                        ProjectRow(project: project, state: model.state(of: project.id)).tag(project.id)
+                        ProjectRow(project: project, state: model.state(of: project.id),
+                                   editsMark: model.edits[project.id].flatMap(EditMessages.sidebarMark)).tag(project.id)
                             .contextMenu {
                                 Button("Refresh") { Task { await model.sync(project.id) } }
                                 if let url = project.remote.webURL {
@@ -142,6 +143,8 @@ struct RootView: View {
 struct ProjectRow: View {
     let project: Project
     let state: AppModel.ProjectState
+    /// What there is to look at about the user's own edits. A mark of its own: a sync neither hides nor settles it.
+    let editsMark: String?
 
     var body: some View {
         HStack {
@@ -150,6 +153,10 @@ struct ProjectRow: View {
                 Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer()
+            if let editsMark {
+                Image(systemName: "exclamationmark.bubble.fill").foregroundStyle(.orange)
+                    .help(editsMark).accessibilityLabel(editsMark)
+            }
             if state.isSyncing {
                 ProgressView().controlSize(.small)
             } else if state.error != nil {

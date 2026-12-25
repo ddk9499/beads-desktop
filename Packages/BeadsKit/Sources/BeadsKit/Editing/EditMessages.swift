@@ -24,6 +24,22 @@ public enum EditMessages {
         return (["\(count) not saved. \(readOnly(reason))"] + lines).joined(separator: "\n")
     }
 
+    /// Edits that could not be sent. The first line of a failure says what is wrong, the rest is what a tool printed.
+    public static func notSent(_ count: Int, because failure: String, inFull: Bool = false) -> String {
+        let shown = inFull ? failure : String(failure.prefix { !$0.isNewline })
+        return "\(count == 1 ? "1 change is" : "\(count) changes are") not sent yet. \(shown)"
+    }
+
+    /// What the project's row in the sidebar says about its edits, one line each; `nil` if there is nothing to look at.
+    /// The banner and the messages themselves are only visible while the project is on screen.
+    public static func sidebarMark(for queue: EditQueue) -> String? {
+        var lines: [String] = []
+        if let failure = queue.failure { lines.append(notSent(queue.waiting.count, because: failure)) }
+        let messages = queue.notices.count
+        if messages > 0 { lines.append("\(messages) \(messages == 1 ? "message" : "messages") about your changes") }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
+
     public static func readOnly(_ reason: ReadOnlyReason) -> String {
         switch reason {
         case .schema(let found, let supported):

@@ -369,6 +369,32 @@ private func failOnce(_ queue: inout EditQueue, now: Date = t0) {
 }
 
 extension EditQueueTests {
+    @Test func sidebarMarkSaysWhatTheProjectHasToShow() {
+        var queue = EditQueue()
+        #expect(EditMessages.sidebarMark(for: queue) == nil)
+        queue.add(makeEdit("bd-1"))
+        #expect(EditMessages.sidebarMark(for: queue) == nil, "on its way")
+
+        _ = queue.beginSend()
+        queue.finish(report(stop: .retryLater("Network error.\nssh: connect to host …")), now: t0)
+        #expect(EditMessages.sidebarMark(for: queue) == "1 change is not sent yet. Network error.")
+        queue.add(makeEdit("bd-2"))
+        queue.note("bd-3: Taken by alice.")
+        #expect(EditMessages.sidebarMark(for: queue) == """
+            2 changes are not sent yet. Network error.
+            1 message about your changes
+            """)
+
+        // Also while they are being sent again: whether it works is not known yet.
+        let sent = queue.beginSend().map(\.edit)
+        #expect(EditMessages.sidebarMark(for: queue)?.hasPrefix("2 changes are not sent yet.") == true)
+        queue.finish(report([(sent[0], .saved), (sent[1], .dropped(.gone))]), now: t0)
+        #expect(EditMessages.sidebarMark(for: queue) == "2 messages about your changes")
+
+        queue.notices.map(\.id).forEach { queue.dismissNotice($0) }
+        #expect(EditMessages.sidebarMark(for: queue) == nil)
+    }
+
     @Suite struct Store {
         private let dir: TemporaryDirectory
         let store: PendingEditsStore
