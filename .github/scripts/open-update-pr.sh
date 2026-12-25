@@ -83,7 +83,8 @@ fi
       echo "format \`5:__DOLT__\` in \`SnapshotStore.supportedManifest\`)." ;;
     bd)
       echo "Before merging: skim the release notes for changes of the commands that the app runs (\`update\`, \`close\`,"
-      echo "\`reopen\`, \`defer\`, \`undefer\`, \`unclaim\`: see \`EditRules.swift\`)." ;;
+      echo "\`reopen\`, \`defer\`, \`undefer\`, \`unclaim\`: see \`EditRules.swift\`), and check that the licences added by hand in"
+      echo "\`scripts/collect-bd-licenses.sh\` (zstd, for example) are still those of the versions in this \`bd\`." ;;
   esac
   echo "Users get it with the next app release; release right away only for an urgent fix."
 } > "$body"

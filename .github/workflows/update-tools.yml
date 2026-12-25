@@ -2,7 +2,7 @@
 # Monthly (and on demand), for each of them: if the newest stable release that is at least MIN_AGE_DAYS old is newer than
 # the pinned one, pin it with scripts/update-<tool>.sh, run the tests and a Debug build on macOS, and open a pull request.
 # If a new bd needs a decision (another schema, unknown SQL, missing licences), the pull request is a draft that says so.
-# Older pull requests that this workflow opened for the same tool are closed.
+# Older pull requests that this workflow opened for the same tool are closed, unless somebody else has pushed to them.
 name: Update tools
 
 on:
@@ -122,7 +122,8 @@ jobs:
           TESTS: ${{ steps.tests.outcome }}
         run: ./.github/scripts/open-update-pr.sh
 
-      # Only the newest update of a tool stays open. Touches only pull requests opened by this workflow's bot.
+      # Only the newest update of a tool stays open. Touches only pull requests opened by this workflow's bot, and none
+      # that somebody else has pushed to: that would delete their work.
       - name: Close superseded pull requests
         env:
           GH_TOKEN: ${{ github.token }}
@@ -135,5 +136,8 @@ jobs:
             version="${branch#"deps/$TOOL-"}"
             newest="$(printf '%s\n%s\n' "$version" "$VERSION" | sort -V | tail -1)"
             if [ "$version" = "$VERSION" ] || [ "$newest" != "$VERSION" ]; then continue; fi
+            others="$(gh pr view "$branch" --json commits --jq '
+              [.commits[].authors[].email | select(. != "41898282+github-actions[bot]@users.noreply.github.com")] | length')"
+            if [ "$others" != 0 ]; then echo "$branch has commits by somebody else: left open"; continue; fi
             gh pr close "$branch" --comment "Superseded by #$new." --delete-branch
           done

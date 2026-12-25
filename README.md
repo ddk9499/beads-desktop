@@ -128,14 +128,15 @@ Both tools are pinned (version + sha256), in `scripts/fetch-dolt.sh` and `script
 - **Automatically:** `.github/workflows/update-tools.yml` runs on the 1st of each month (and via Actions → Update tools →
   Run workflow, e.g. before a release). For each tool, if the newest stable release that is at least 7 days old is newer
   than the pinned one, it pins it, runs the tests and a Debug build on macOS, and opens a pull request
-  `deps/dolt-<version>` or `deps/bd-<version>` assigned to the repository owner, closing the older ones it replaces.
-  Merge it; users get it with the next app release. Release right away only for an urgent fix. Needs Settings →
-  Actions → General → "Allow GitHub Actions to create and approve pull requests".
+  `deps/dolt-<version>` or `deps/bd-<version>` assigned to the repository owner, closing the older ones it replaces (not
+  those that somebody else has pushed to). Merge it; users get it with the next app release. Release right away only for
+  an urgent fix. Needs Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
 - **dolt by hand:** `scripts/update-dolt.sh 2.8.0` (downloads, records the sha256, fetches), then `swift test`.
 - **bd by hand:** see the next section.
 
 `dolt` and `bd` (which has its own Dolt engine built in) write the same working copy, so the tests that alternate them
-must pass before an update of either is merged.
+must pass before an update of either is merged. If updates of both are open, merge one and then update the branch of the
+other, so that CI tests the two new versions together.
 
 ## Updating bd
 
@@ -146,9 +147,10 @@ Check out its branch, do the steps below that it names, push, and mark it as rea
 2. `swift test`. If `reportsTheSchemaItWrites` fails with "not in the allow-list", the new `bd` creates SQL (a view, a
    default, a constraint) that the app would refuse in every project. Look at what is new and what it does, then extend
    `StoredSQL.createdByBd`. With "not created by this bd", a new database no longer has something from the list: remove
-   it, unless a database that the new `bd` migrated from the old schema still has it.
+   it. If databases that the new `bd` migrated from the old schema still have it, keep it and make the test allow that.
 3. `scripts/collect-bd-licenses.sh` (needs Go: `brew install go`), and commit `Resources/Licenses/`: the licences of the
-   libraries in `bd` ship with the app. The build fails if they are those of another version.
+   libraries in `bd` ship with the app. The build fails if they are those of another version. The script can't see all of
+   them: check that the ones it adds by hand (zstd, for example) are still those of the versions in this `bd`.
 4. `scripts/bd-schema.sh` prints the schema that `bd` writes. If it is new, the app will edit only projects at that
    schema: projects still on the old one become read-only for users until they upgrade them. Say so in the release notes,
    change the number in the tests, and extend `BeadsReader.testedSchemaVersions` if it is above the tested range.

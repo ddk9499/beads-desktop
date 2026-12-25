@@ -18,7 +18,7 @@ merges it, and says clearly when there is something to decide. This design repla
 1st of each month and by hand. For each tool it takes the newest stable release that is at least 7 days old; if that is
 newer than the pinned one and has no pull request yet, it prepares one: `deps/dolt-<version>` or `deps/bd-<version>`.
 The two run side by side and don't stop each other. They change different files, so both can be open at once. A newer
-pull request closes the older ones of the same tool.
+pull request closes the older ones of the same tool, except those that a person has pushed to.
 
 **`scripts/update-bd.sh <version>`**, like `update-dolt.sh`: pins the version and the sha256 in `fetch-bd.sh` and fetches
 the tool. It also compares the sha256 with the release's `checksums.txt`.
@@ -72,7 +72,7 @@ Before merging, on this Mac, with `gh` replaced by a stub that records the calls
 - Schema and SQL: no two releases report different schemas (1.4.0 and older don't report one). So the tests run in copies
   that expect schema 73, or whose allow-list lacks what `bd` creates. The draft is made from their real output.
 - The licence script fails: draft. An unrelated test fails: no pull request.
-- Closing old pull requests: only the bot's, only of the same tool, only older versions.
+- Closing old pull requests: only the bot's, only of the same tool, only older versions, and none with commits by a person.
 
 After merging, on GitHub: one run by hand, with the owner's consent, because it opens a real pull request (`dolt` 2.8.4 is
 no longer the newest). It cannot be tried from the branch: a new workflow file can be started only once it is on `main`.
