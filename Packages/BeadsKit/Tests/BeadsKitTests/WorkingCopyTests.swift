@@ -444,6 +444,8 @@ extension WorkingCopy {
             [ -w "$(getconf DARWIN_USER_TEMP_DIR)" ] && echo "BROKE shared temporary folder"
             echo '{}' > config.json && echo "BROKE local settings"
             echo '{}' > new && mv -f new config.json && echo "BROKE replace local settings"
+            echo '1:3306:x' > sql-server.info && echo "BROKE server address"
+            echo '1:3306:x' > new && mv -f new sql-server.info && echo "BROKE replace server address"
             settings="\(env.paths.doltRoot.path)/.dolt/config_global.json"
             echo '{}' >> "$settings" && echo "BROKE dolt's settings"
             echo '{}' > new && mv -f new "$settings" && echo "BROKE replace dolt's settings"

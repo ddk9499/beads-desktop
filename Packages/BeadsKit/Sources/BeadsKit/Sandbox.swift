@@ -59,8 +59,10 @@ struct Sandbox {
         let folders = [store] + Self.parents(of: store).filter { folder in
             writable.contains { folder == $0 || folder.hasPrefix($0 + "/") }
         }
+        let protected = ["git-remote-cache", "repo_state.json", "config.json", "sql-server.info"]
+            .map { "\(store)/\($0)" }
         return """
-        (deny file-write* \(Self.rules("subpath", ["git-remote-cache", "repo_state.json", "config.json"].map { "\(store)/\($0)" })))
+        (deny file-write* \(Self.rules("subpath", protected)))
         (deny file-write-unlink \(Self.rules("literal", folders)))
         (deny file-write-create (vnode-type SYMLINK))
         """
