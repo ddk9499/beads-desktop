@@ -86,7 +86,23 @@ Measured before and after with 3000 issues (19–39 ms before); the drag itself 
 
 **[owner]** Assignees and creators in one alphabetical list, the same names that the question for the user's own name offers.
 
-### Task 10: The whole branch
+### Tasks 10–15: Found on the way
+
+Six beads that came out of the tasks above, one commit each. `vgu` (keep a finished download if a step after `bd init`
+fails) was closed instead: a first download takes about 10 s, and a kept one could be the broken database itself.
+
+- `i00`: the access check asks for the account on the address's own port, and knows the greetings of Gitea, Forgejo and
+  GitLab as well as GitHub's.
+- `8jl`: a stand-in for dolt holds the clone, so the test stops the download and not `bd init`.
+- `y4w`: `AppPaths.root` is a path without links, because the rules of the sandbox hold real paths.
+- `zqu`: cancelling the caller of `SyncService.sync` stops the sync itself.
+- `ozg`: a change of the list of projects that can't be saved is not made, and the app says so. A sync whose snapshot can't
+  be noted in the list counts as failed and is repeated, so the list in memory is never ahead of the one on disk, and
+  edits are not forgotten too early.
+- `0gd`: `scripts/collect-bd-licenses.sh` collects the licences of the libraries in the pinned `bd` into
+  `Resources/Licenses/`. The build fails if they are for another version.
+
+### Task 16: The whole branch
 
 Both test modes, the CI commands as they are in `ci.yml`, a review of the whole diff, and a run of the test copy of the app:
 sync, an edit from the menu, a drag, a change of the key.
