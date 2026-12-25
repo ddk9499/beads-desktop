@@ -242,7 +242,7 @@ private func waitForFile(_ file: URL) async throws {
 
 // MARK: - What arrives
 
-@Suite(.enabled(if: EditingFixtures.hasTools)) struct EditSenderActionTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns) struct EditSenderActionTests {
     @Test func everyActionReachesOtherAgents() async throws {
         let scene = try await Scene()
         defer { scene.remove() }
@@ -308,7 +308,7 @@ private func waitForFile(_ file: URL) async throws {
 
 /// The board shows an edit before `bd` has written it. If the two differed, the user's next edit would be dropped as
 /// "changed by someone else", and they would be told about their own change.
-@Suite(.enabled(if: EditingFixtures.hasTools)) struct EditOverlayAgainstBdTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns) struct EditOverlayAgainstBdTests {
     private static let me = "app-user"
 
     private struct Case {
@@ -401,7 +401,7 @@ private func waitForFile(_ file: URL) async throws {
 
 // MARK: - Other people's changes
 
-@Suite(.enabled(if: EditingFixtures.hasTools)) struct EditSenderConflictTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns) struct EditSenderConflictTests {
     @Test func judgesEveryEditOnItsOwn() async throws {
         let scene = try await Scene()
         defer { scene.remove() }
@@ -543,7 +543,7 @@ private func waitForFile(_ file: URL) async throws {
 
 // MARK: - Failures
 
-@Suite(.enabled(if: EditingFixtures.hasTools)) struct EditSenderFailureTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns) struct EditSenderFailureTests {
     @Test func judgesByTheDataAndNotByTheExitCode() async throws {
         let scene = try await Scene()
         defer { scene.remove() }
@@ -698,7 +698,7 @@ private func waitForFile(_ file: URL) async throws {
 
 // MARK: - Interruptions
 
-@Suite(.enabled(if: EditingFixtures.hasTools)) struct EditSenderInterruptionTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns) struct EditSenderInterruptionTests {
     /// Far more than a stop takes: a tool has 5 s to end by itself before it is killed. Far less than the 60 s for which the
     /// tools in these tests hang, so a send that waits for them is noticed.
     private static let limit = Duration.seconds(30)

@@ -60,7 +60,7 @@ enum Offline {
     }
 }
 
-@Suite(.enabled(if: Offline.hasDolt), .serialized) struct ReaderFixtureTests {
+@Suite(.enabled(if: Offline.hasDolt), .toolTurns, .serialized) struct ReaderFixtureTests {
     @Test(arguments: [66, 74]) func readsFixture(schema: Int) async throws {
         let (env, root) = try Offline.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }

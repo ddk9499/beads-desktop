@@ -34,9 +34,16 @@ extension WorkingCopy {
     }
 }
 
+/// Prints how long something took: in a log of CI it shows how close a time limit was.
+private func timed<T>(_ name: String, _ work: () async throws -> T) async rethrows -> T {
+    let clock = ContinuousClock(), start = clock.now
+    defer { print("\(name): \(clock.now - start)") }
+    return try await work()
+}
+
 // MARK: - bd
 
-@Suite(.enabled(if: EditingFixtures.hasTools), .serialized) struct WorkingCopyBdTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns, .serialized) struct WorkingCopyBdTests {
     @Test func reportsTheSchemaItWrites() async throws {
         let (env, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -46,7 +53,7 @@ extension WorkingCopy {
 
         let copy = WorkingCopy(of: "git+file:///none", env: env, root: root)
         try FileManager.default.createDirectory(at: copy.workspace, withIntermediateDirectories: true)
-        try await BdClient(env: env).initWorkspace(at: copy.workspace)
+        try await timed("bd init") { try await BdClient(env: env).initWorkspace(at: copy.workspace) }
         #expect(try await copy.data().schemaVersion == info.schema)
         // The allow-list of `inspect` is exactly what this bd creates: an update of bd that changes it must fail here.
         let created = try await StoredSQL.all(in: copy.database, dolt: DoltClient(env: env))
@@ -69,7 +76,7 @@ extension WorkingCopy {
         defer { try? FileManager.default.removeItem(at: root) }
         let copy = WorkingCopy(of: "git+file:///none", env: env, root: root)
         try FileManager.default.createDirectory(at: copy.workspace, withIntermediateDirectories: true)
-        try await BdClient(env: env).initWorkspace(at: copy.workspace)
+        try await timed("bd init") { try await BdClient(env: env).initWorkspace(at: copy.workspace) }
         for id in ["app-1", "app-2"] { try await copy.bd("create", "Issue \(id)", "--id=\(id)") }
 
         // Refusals
@@ -209,7 +216,7 @@ extension WorkingCopy {
 // MARK: - The check before bd opens a database
 
 /// `inspect` needs only `dolt`, so these run on the committed fixtures.
-@Suite(.enabled(if: Offline.hasDolt), .serialized) struct WorkingCopyInspectionTests {
+@Suite(.enabled(if: Offline.hasDolt), .toolTurns, .serialized) struct WorkingCopyInspectionTests {
     private func copy(ofFixture version: Int, in root: URL, env: ToolEnvironment, sql: String? = nil) throws -> WorkingCopy {
         let copy = WorkingCopy(of: "git+file:///none", env: env, root: root)
         try FileManager.default.createDirectory(at: copy.database.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -285,7 +292,7 @@ extension WorkingCopy {
 
 // MARK: - Working copy
 
-@Suite(.enabled(if: EditingFixtures.hasTools), .serialized) struct WorkingCopyTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns, .serialized) struct WorkingCopyTests {
     /// Runs below a home folder, in a path with a space, as in `~/Library/Application Support`: only there do the
     /// sandbox's rules for the home folder apply to the app's own files.
     @Test func anEditReachesOtherAgents() async throws {
@@ -407,7 +414,7 @@ extension WorkingCopy {
 }
 
 /// `dolt` talks to the remote without a sandbox, in a folder that sandboxed tools write to.
-@Suite(.enabled(if: EditingFixtures.hasTools), .serialized) struct WorkingCopyContainmentTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns, .serialized) struct WorkingCopyContainmentTests {
     @Test func theSandboxCannotReachTheNextNetworkCommand() async throws {
         let (env, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -514,7 +521,7 @@ extension WorkingCopy {
     }
 }
 
-@Suite(.enabled(if: EditingFixtures.hasTools), .serialized) struct WorkingCopyRecoveryTests {
+@Suite(.enabled(if: EditingFixtures.hasTools), .toolTurns, .serialized) struct WorkingCopyRecoveryTests {
     @Test func anOlderSchemaIsReadOnly() async throws {
         let (env, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -665,16 +672,10 @@ private func expectFailure(containing text: String, sourceLocation: SourceLocati
 // MARK: - Over ssh
 
 /// The app's own ssh options against a server on this Mac.
-@Suite(.enabled(if: EditingFixtures.hasTools && LoopbackSSH.isAvailable), .serialized) struct WorkingCopySSHTests {
+@Suite(.enabled(if: EditingFixtures.hasTools && LoopbackSSH.isAvailable), .toolTurns, .serialized) struct WorkingCopySSHTests {
     private func makeServer(env: ToolEnvironment, root: URL) async throws -> (server: LoopbackSSH, url: String, ids: [String]) {
         let (url, ids) = try await EditingFixtures.makeRemote(in: root, env: env, issues: ["First", "Second"])
         return (try LoopbackSSH(serving: EditingFixtures.repository(of: url), in: root), url, ids)
-    }
-
-    private func timed<T>(_ name: String, _ work: () async throws -> T) async rethrows -> T {
-        let clock = ContinuousClock(), start = clock.now
-        defer { print("ssh \(name): \(clock.now - start)") }
-        return try await work()
     }
 
     @Test func editsTravelOverOneSharedConnection() async throws {
@@ -689,23 +690,23 @@ private func expectFailure(containing text: String, sourceLocation: SourceLocati
         await expectFailure(containing: "SSH host key verification failed.") { try await copy.refresh() }
         try server.trust(in: env)
 
-        try await timed("clone") { try await copy.refresh() }
+        try await timed("ssh clone") { try await copy.refresh() }
         try await copy.inspect(schema: schema)
         try await copy.bd("update", ids[0], "--priority=0")
-        try await timed("first push") { try await copy.push() }
+        try await timed("ssh first push") { try await copy.push() }
         try await copy.bd("update", ids[0], "--priority=1")
-        try await timed("second push") { try await copy.push() }
+        try await timed("ssh second push") { try await copy.push() }
 
         let agent = try EditingFixtures.Agent(cloning: url, in: root, name: "alice")
         #expect(try agent.bd("show", ids[0], "--json").contains(#""priority": 1"#))
         try agent.bd("update", ids[0], "--title=Renamed")
         try agent.push()
         try await copy.bd("update", ids[0], "--priority=4")
-        await #expect(throws: WorkingCopyError.rejected) { try await timed("rejected push") { try await copy.push() } }
+        await #expect(throws: WorkingCopyError.rejected) { try await timed("ssh rejected push") { try await copy.push() } }
 
         let marker = copy.workspace.appending(path: "marker")
         try Data().write(to: marker)
-        try await timed("fetch") { try await copy.refresh() }
+        try await timed("ssh fetch") { try await copy.refresh() }
         #expect(FileManager.default.fileExists(atPath: marker.path), "the copy was cloned again instead of fetched")
         #expect(try await copy.issue(ids[0])?.title == "Renamed")
         #expect(server.loginCount == 1)
@@ -725,7 +726,7 @@ private func expectFailure(containing text: String, sourceLocation: SourceLocati
         let refs = try EditingFixtures.refs(of: url)
         try await copy.bd("update", ids[0], "--priority=0")
         let edited = try await copy.head()
-        await #expect(throws: WorkingCopyError.readOnly(.noWriteAccess)) { try await timed("refused push") { try await copy.push() } }
+        await #expect(throws: WorkingCopyError.readOnly(.noWriteAccess)) { try await timed("ssh refused push") { try await copy.push() } }
         #expect(try EditingFixtures.refs(of: url) == refs)
 
         server.stop()
@@ -744,7 +745,7 @@ private enum RealHost {
     static var isEnabled: Bool { EditingFixtures.hasTools && repository != nil && key != nil }
 }
 
-@Suite(.enabled(if: RealHost.isEnabled)) struct WorkingCopyRealHostTests {
+@Suite(.enabled(if: RealHost.isEnabled), .toolTurns) struct WorkingCopyRealHostTests {
     @Test func editsAndPushes() async throws {
         let remote = try RemoteURL.parse(try #require(RealHost.repository))
         try #require(remote.repo.contains("beads-write-test"), "refusing to write to \(remote)")

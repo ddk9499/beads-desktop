@@ -199,6 +199,8 @@ swift test --filter WorkingCopyRealHostTests
 ```
 
 Suites that need `Vendor/dolt/dolt` or `Vendor/bd/bd` are skipped without them: run both fetch scripts first.
+Mark a new suite that runs either tool with `.toolTurns`: only a few such tests run at once, because on a Mac with few
+cores many of them together run into the app's own time limits.
 
 ## How it works
 
