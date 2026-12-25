@@ -204,7 +204,8 @@ name belongs to the project **[call]**:
   already occurs in this project's data (creator or assignee of some issue), the app uses it without asking.
 - Otherwise it asks once, on the first edit in that project: "Which name do you use here?", with the names found in the
   project's data and a text field. The dialog says that the name is visible to everyone who can read the repository.
-- The macOS login is never used without asking. The name can be changed in the project's settings.
+- The macOS login is never used without asking. The name can be changed with "Name in beads…" in
+  the project's context menu in the sidebar.
 
 What follows from sharing a name, accepted by the owner:
 
