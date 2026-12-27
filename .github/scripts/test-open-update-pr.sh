@@ -184,6 +184,32 @@ case_bytes() {
   # Not by the exit status: iconv on macOS also fails on valid texts.
   iconv -c -f UTF-8 -t UTF-8 < "$CASE/body.md" | cmp -s - "$CASE/body.md" || fail "the text is not valid UTF-8"
 }
+# long_logs <text>: each quote of the pull request gets as many lines as it can have, filled with the text.
+long_logs() {
+  new_case bd; TESTS=failure LICENCES=failure NEW_SCHEMA=75
+  line="$(printf "$1%.0s" $(seq 700))"
+  for i in $(seq 50); do
+    echo "not in the allow-list: $i $line" >> "$REPORT/test.log"
+    echo "✘ Test $i $line failed after 0.1 seconds." >> "$REPORT/test.log"
+    echo "$i $line" >> "$REPORT/licences.log"
+  done
+}
+case_long_logs() {
+  long_logs "some words "; opens; draft
+  [ "$(wc -c < "$CASE/body.md")" -gt 60000 ] || fail "the logs are not as long as they can be"
+}
+# As long as the others in bytes, whatever `cut` takes for a character.
+case_long_logs_with_accents() { long_logs "日本"; opens; draft; }
+# GitHub takes 65536 characters at most.
+case_longest() {
+  new_case bd; opens
+  room="$(printf 'x%.0s' $(seq $((65536 - $(wc -c < "$CASE/body.md")))))"
+  new_case bd; REPOSITORY+="$room"; opens
+  [ "$(wc -c < "$CASE/body.md" | tr -d ' ')" = 65536 ] || fail "not the longest text"
+  new_case bd; REPOSITORY+="${room}x"; refused "too long"
+}
+# The quote makes this text longer: it must be measured after that.
+case_too_long() { long_logs "~~~~"; refused "too long"; }
 case_branch_exists() {
   new_case bd
   theirs="$(git -c user.name=test -c user.email=test@example.com commit-tree "HEAD^{tree}" -m "Work of a person")"

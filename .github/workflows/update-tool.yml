@@ -42,6 +42,7 @@ jobs:
       old-schema: ${{ steps.pin.outputs.old-schema }}
       new-schema: ${{ steps.pin.outputs.new-schema }}
       sha256: ${{ steps.pin.outputs.sha256 }}
+      report: ${{ steps.report.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -100,7 +101,9 @@ jobs:
             cp "$RUNNER_TEMP/licences.log" Resources/Licenses/bd-libraries-LICENSES.txt "$RUNNER_TEMP/report/"
           fi
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - name: Upload the report
+        id: report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: report-${{ inputs.tool }}
           path: ${{ runner.temp }}/report
@@ -127,9 +130,21 @@ jobs:
           echo "OLD=$(sed -n 's/^[A-Z]*_VERSION="\(.*\)"/\1/p' "scripts/fetch-$TOOL.sh")" >> "$GITHUB_ENV"
           "./scripts/update-$TOOL.sh" --pin-only "$VERSION"
 
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # By id: the job of the other tool runs at the same time, and could replace an artifact of this name. With an empty
+      # id the action would download everything that the run has, and with a list more than one.
+      - name: Check the id of the report
+        env:
+          REPORT_ID: ${{ needs.test.outputs.report }}
+        run: |
+          if ! [[ $REPORT_ID =~ ^[0-9]{1,15}$ ]]; then
+            echo "::error::The test job names no report: no pull request."
+            exit 1
+          fi
+
+      - name: Download the report
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: report-${{ inputs.tool }}
+          artifact-ids: ${{ needs.test.outputs.report }}
           path: ${{ runner.temp }}/report
 
       - name: Open pull request

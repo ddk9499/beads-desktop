@@ -31,8 +31,8 @@ readable() { { iconv -c -f UTF-8 -t UTF-8 || true; } | LC_ALL=C tr -d '\000-\010
 # Text from a log, so that it can't be taken for Markdown: no line of it ends the quote.
 quote() {
   printf '\n~~~~\n'
-  # `cut` on Linux counts bytes, and may leave half a character.
-  cut -c1-600 | readable | sed 's/~~~~/~~~ ~/g' | awk 'NR <= 40; END { if (NR > 40) print "… and " NR - 40 " more" }'
+  # By bytes, so that the quotes can't fill the pull request. This may leave half a character, which `readable` drops.
+  LC_ALL=C cut -b1-600 | readable | sed 's/~~~~/~~~ ~/g' | awk 'NR <= 40; END { if (NR > 40) print "… and " NR - 40 " more" }'
   printf '~~~~\n'
 }
 
@@ -120,6 +120,9 @@ fi
   esac
   echo "Users get it with the next app release; release right away only for an urgent fix."
 } > "$body"
+# GitHub takes at most 65536 characters, which are never more than the bytes. Later it would be too late: the pushed branch
+# would stay behind without a pull request, and stop the next runs.
+[ "$(wc -c < "$body")" -le 65536 ] || refuse "too long"
 
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

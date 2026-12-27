@@ -60,7 +60,7 @@ Who fails when there is no pull request:
 
 ## Added to the same pull request
 
-The owner asked for a task that this work had left over.
+The owner asked for the two tasks that this work had left over.
 
 **The release job runs neither tool** (`beads-desktop-20w`). It holds the signing certificate, and it ran both tools
 only because the fetch scripts asked them for their version. Now `fetch-dolt.sh` and `fetch-bd.sh` never run what they
@@ -68,6 +68,13 @@ fetch, anywhere **[call]**. To see whether `Vendor/` is up to date, they note th
 and of the licence, and compare. A `Vendor/` from before is fetched once more. Fetching before the certificate is
 imported was the other way, and protects less: a tool that has run can leave a process behind and wait. The token that
 may write goes only to the step that publishes, and the checkout doesn't save it.
+
+**Two leftovers of forged reports** (`beads-desktop-a5r`):
+
+- A text longer than GitHub takes stops `open-update-pr.sh` before it commits. Before, the branch was already pushed and
+  blocked the next runs. Honest logs fit, because every quote is cut by lines and bytes.
+- The second job downloads the report by the id that its own first job gives, not by name. The other tool's job can still
+  delete it: then there is no pull request, but never one with a swapped report.
 
 ## Approaches
 
