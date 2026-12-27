@@ -4,10 +4,9 @@
 # the README, section "Updating bd".
 #
 #   scripts/update-bd.sh 1.4.2               (or v1.4.2)
-#   scripts/update-bd.sh --pin-only 1.4.2    records the version and the sha256, but doesn't fetch or run bd
+#   scripts/update-bd.sh --pin-only 1.4.2    records the version and the sha256, but doesn't fetch bd
 #
-# --pin-only is for the job that opens the update pull request: it holds a write token, so the new bd must not run
-# there.
+# --pin-only is for the job that opens the update pull request: it holds a write token, so the new bd stays out of it.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PIN_ONLY=NO

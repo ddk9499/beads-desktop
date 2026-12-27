@@ -59,3 +59,6 @@ jobs:
 
       - name: Test opening an update pull request (with a stand-in for gh)
         run: ./.github/scripts/test-open-update-pr.sh
+
+      - name: Test fetching dolt and bd without running them (with a stand-in for curl)
+        run: ./.github/scripts/test-fetch-tools.sh

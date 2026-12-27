@@ -49,7 +49,6 @@ and in the release job.
 - A person merges every update. That is also the only protection against a tool that forges its own test results: the
   first job runs it, so its logs and outcomes prove nothing against an attacker.
 - `Tests and build` stays the only required check.
-- `release.yml` runs the pinned tools next to the signing certificate: `beads-desktop-20w`.
 
 Who fails when there is no pull request:
 
@@ -58,6 +57,17 @@ Who fails when there is no pull request:
 | Download, schema check, Debug build; tests of `dolt` | `test`; `pull-request` is skipped |
 | Tests of `bd`, not because of a new schema or SQL | `pull-request`, as `open-update-pr.sh` decides today |
 | A report that is not as described above | `pull-request` |
+
+## Added to the same pull request
+
+The owner asked for a task that this work had left over.
+
+**The release job runs neither tool** (`beads-desktop-20w`). It holds the signing certificate, and it ran both tools
+only because the fetch scripts asked them for their version. Now `fetch-dolt.sh` and `fetch-bd.sh` never run what they
+fetch, anywhere **[call]**. To see whether `Vendor/` is up to date, they note the sha256 of the release, of the program
+and of the licence, and compare. A `Vendor/` from before is fetched once more. Fetching before the certificate is
+imported was the other way, and protects less: a tool that has run can leave a process behind and wait. The token that
+may write goes only to the step that publishes, and the checkout doesn't save it.
 
 ## Approaches
 
@@ -78,5 +88,8 @@ Before merging:
 - On this Mac, the steps of both jobs with real tools: `dolt` 2.8.4 → 2.8.6 and `bd` 1.4.1 → 1.4.2. The second job runs
   in a Linux container without `Vendor/`, with the stand-in for `gh`.
 
-After merging, on GitHub: the first run, by hand with the owner's consent, or the one scheduled for 2027-01-01. It opens
+- For the release job: the test of the fetch scripts, and `scripts/build-release.sh --dmg` on this Mac with stand-ins for
+  both tools that leave a trace when they run.
+
+After merging, on GitHub: the next release (the certificate and publishing can't be tried before), and the first run, by hand with the owner's consent, or the one scheduled for 2027-01-01. It opens
 a real pull request for `dolt`. Its log shows the permissions of each job.

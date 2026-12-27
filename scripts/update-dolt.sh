@@ -3,10 +3,9 @@
 # sha256 in scripts/fetch-dolt.sh and fetches it into Vendor/dolt/. Run the tests afterwards.
 #
 #   scripts/update-dolt.sh 2.8.0               (or v2.8.0)
-#   scripts/update-dolt.sh --pin-only 2.8.0    records the version and the sha256, but doesn't fetch or run dolt
+#   scripts/update-dolt.sh --pin-only 2.8.0    records the version and the sha256, but doesn't fetch dolt
 #
-# --pin-only is for the job that opens the update pull request: it holds a write token, so the new dolt must not run
-# there.
+# --pin-only is for the job that opens the update pull request: it holds a write token, so the new dolt stays out of it.
 set -eu
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PIN_ONLY=NO

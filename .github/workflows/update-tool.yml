@@ -109,7 +109,7 @@ jobs:
           overwrite: true # when the job is run again
 
   # Holds a token that may write. Never add anything here that runs the new tool or something that `test` has made:
-  # scripts/fetch-*.sh, bd-schema.sh, collect-bd-licenses.sh, the tests, a build.
+  # bd-schema.sh, collect-bd-licenses.sh, the tests, a build.
   pull-request:
     name: Open pull request
     needs: test
