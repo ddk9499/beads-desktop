@@ -51,7 +51,7 @@ private func timed<T>(_ name: String, _ work: () async throws -> T) async rethro
         let (env, root) = try EditingFixtures.makeEnv()
         defer { try? FileManager.default.removeItem(at: root) }
         let info = try await BdClient(env: env).info()
-        #expect(info.schema == schema) // the version is checked by scripts/fetch-bd.sh
+        #expect(info.schema == schema) // scripts/fetch-bd.sh pins the version, by sha256
         #expect(BeadsReader.testedSchemaVersions.contains(info.schema))
 
         let copy = WorkingCopy(of: "git+file:///none", env: env, root: root)

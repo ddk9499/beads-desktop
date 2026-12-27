@@ -82,7 +82,8 @@ as `v0.2.0` (or `gh workflow run release.yml -f tag=v0.2.0`). The workflow (`.gi
 `xcode-27` runner) checks the tag, imports your signing certificate into a temporary keychain, builds the DMG with
 `scripts/build-release.sh --dmg` (version = tag without `v`, build number = run number, Team ID verified), creates
 the tag on the built commit and a GitHub Release with `BeadsDesktop-<version>.dmg` and its `.sha256`, then deletes the
-keychain. Repository secrets it needs:
+keychain. It embeds and signs `dolt` and `bd` but never runs them, because the certificate is in the same job; only the
+step that publishes gets a token that may write. Repository secrets it needs:
 
 | Secret | Value |
 |---|---|
@@ -123,7 +124,8 @@ The Debug app can check but never installs. End-to-end test without publishing a
 
 ## Keeping dolt and bd up to date
 
-Both tools are pinned (version + sha256), in `scripts/fetch-dolt.sh` and `scripts/fetch-bd.sh`.
+Both tools are pinned (version + sha256), in `scripts/fetch-dolt.sh` and `scripts/fetch-bd.sh`. These scripts never run
+what they fetch; they compare checksums, also to see whether `Vendor/` is up to date.
 
 - **Automatically:** `.github/workflows/update-tools.yml` runs on the 1st of each month (and via Actions → Update tools →
   Run workflow, e.g. before a release). For each tool, if the newest stable release that is at least 7 days old is newer
@@ -131,6 +133,11 @@ Both tools are pinned (version + sha256), in `scripts/fetch-dolt.sh` and `script
   `deps/dolt-<version>` or `deps/bd-<version>` assigned to the repository owner, closing the older ones it replaces (not
   those that somebody else has pushed to). Merge it; users get it with the next app release. Release right away only for
   an urgent fix. Needs Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
+
+  Until it is merged, a new release never runs next to a token that may write. In `update-tool.yml`, the job "Test" runs
+  it and can only read; "Open pull request" can write, pins the version itself and never runs it. The second job takes
+  the logs, the results and the licences from the first one, but a malicious release could forge those: green tests
+  don't prove that it is harmless. Read the release notes and the change before merging.
 - **dolt by hand:** `scripts/update-dolt.sh 2.8.0` (downloads, records the sha256, fetches), then `swift test`.
 - **bd by hand:** see the next section.
 
@@ -181,6 +188,8 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 `.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests, a Debug build and the tests of the app
 model on every pull request to `main` and every push to `main`. "Tests and build" is a required status check for merging
 into `main`. The workflow that opens the PRs for new tools starts it for them (a bot's PR doesn't trigger workflows).
+A second job, "Update scripts", tests the script that opens those PRs and the two that fetch the tools; run it by hand
+with `.github/scripts/test-open-update-pr.sh` and `.github/scripts/test-fetch-tools.sh`.
 
 All macOS jobs use GitHub's macOS 27 image (label `xcode-27`) with its default Xcode. The app also supports macOS 26,
 but nothing in CI tests it there: check a release on macOS 26 by hand.

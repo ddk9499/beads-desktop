@@ -6,6 +6,9 @@
 #   APPLE_CERT_P12_BASE64  base64 of the exported "Apple Development" certificate + private key (.p12)
 #   APPLE_CERT_PASSWORD    password of that .p12
 #   APPLE_TEAM_ID          its Team ID (the in-app updater only accepts builds from this team)
+#
+# The bundled dolt and bd are only downloaded, checked, embedded and signed here. Never add a step that runs them (tests,
+# bd-schema.sh): the certificate is in the same job.
 name: Release
 
 on:
@@ -36,10 +39,11 @@ jobs:
       # Inputs go through env, never interpolated into scripts.
       TAG: ${{ inputs.tag }}
       PRERELEASE: ${{ inputs.prerelease }}
-      GH_TOKEN: ${{ github.token }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false # only the step that publishes gets the token
 
       - name: Validate tag
         run: |
@@ -47,10 +51,13 @@ jobs:
             echo "::error::Tag must look like v1.2.3 or v1.2.3-beta.1 (got '$TAG')"
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
-            echo "::error::Tag $TAG already exists"
-            exit 1
-          fi
+          found=0
+          git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null || found=$?
+          case $found in
+            0) echo "::error::Tag $TAG already exists"; exit 1 ;;
+            2) ;; # no such tag
+            *) echo "::error::Can't ask GitHub for the tag $TAG"; exit 1 ;;
+          esac
           echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
 
       - name: Import signing certificate
@@ -100,6 +107,8 @@ jobs:
         run: ./scripts/build-release.sh --dmg
 
       - name: Create tag and GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           flags=""
           if [ "$PRERELEASE" = "true" ]; then flags="--prerelease"; fi

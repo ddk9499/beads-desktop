@@ -1,5 +1,5 @@
 # Tests and a Debug build for every pull request to main and every push to main.
-# Required status check for main: "Tests and build".
+# Required status check for main: "Tests and build". "Update scripts" is not required.
 name: CI
 
 on:
@@ -7,7 +7,7 @@ on:
     branches: [main]
   push:
     branches: [main]
-  workflow_dispatch: # also started by update-tools.yml for its PR branches (bot-opened PRs don't trigger CI)
+  workflow_dispatch: # also started by update-tool.yml for its PR branches (bot-opened PRs don't trigger CI)
 
 permissions:
   contents: read
@@ -49,3 +49,16 @@ jobs:
         run: |
           xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
             -derivedDataPath build/DerivedData test-without-building
+
+  update-scripts:
+    name: Update scripts
+    runs-on: ubuntu-latest # as the job of update-tool.yml that opens the pull request
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Test opening an update pull request (with a stand-in for gh)
+        run: ./.github/scripts/test-open-update-pr.sh
+
+      - name: Test fetching dolt and bd without running them (with a stand-in for curl)
+        run: ./.github/scripts/test-fetch-tools.sh
