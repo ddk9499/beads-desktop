@@ -1,8 +1,9 @@
 # Automatic updates for the bundled dolt and bd (versions pinned in shell scripts, which Dependabot can't track).
 # Monthly (and on demand), for each of them: if the newest stable release that is at least MIN_AGE_DAYS old is newer than
-# the pinned one, pin it with scripts/update-<tool>.sh, run the tests and a Debug build on macOS, and open a pull request.
-# If a new bd needs a decision (another schema, unknown SQL, missing licences), the pull request is a draft that says so.
-# Older pull requests that this workflow opened for the same tool are closed, unless somebody else has pushed to them.
+# the pinned one, update-tool.yml pins it with scripts/update-<tool>.sh, runs the tests and a Debug build on macOS, and
+# opens a pull request. If a new bd needs a decision (another schema, unknown SQL, missing licences), the pull request
+# is a draft that says so. Older pull requests that this workflow opened for the same tool are closed, unless somebody
+# else has pushed to them.
 name: Update tools
 
 on:
@@ -11,9 +12,8 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
-  actions: write # start CI for the PR branch
+  contents: read
+  pull-requests: read
 
 concurrency:
   group: update-tools
@@ -65,79 +65,13 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.check.outputs.updates) }}
-    runs-on: xcode-27
-    timeout-minutes: 45
-    env:
-      TOOL: ${{ matrix.tool }}
-      VERSION: ${{ matrix.version }}
-      REPOSITORY: ${{ matrix.repository }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Fetch the pinned tools
-        run: |
-          ./scripts/fetch-dolt.sh
-          ./scripts/fetch-bd.sh
-
-      - name: Pin the new version
-        run: |
-          echo "OLD=$(sed -n 's/^[A-Z]*_VERSION="\(.*\)"/\1/p' "scripts/fetch-$TOOL.sh")" >> "$GITHUB_ENV"
-          old_schema="$(./scripts/bd-schema.sh)"
-          "./scripts/update-$TOOL.sh" "$VERSION"
-          new_schema="$(./scripts/bd-schema.sh)"
-          echo "OLD_SCHEMA=$old_schema" >> "$GITHUB_ENV"
-          echo "NEW_SCHEMA=$new_schema" >> "$GITHUB_ENV"
-
-      - name: Install the build tools
-        run: |
-          brew install xcodegen
-          if [ "$TOOL" = bd ]; then brew install go; fi # for collect-bd-licenses.sh
-
-      # A failure here and in the tests may be something for a person to decide: open-update-pr.sh finds out.
-      - name: Collect the licences of the libraries in bd
-        id: licences
-        if: matrix.tool == 'bd'
-        continue-on-error: true
-        shell: bash # with pipefail, unlike the default: otherwise `tee` hides the failure
-        run: ./scripts/collect-bd-licenses.sh 2>&1 | tee "$RUNNER_TEMP/licences.log"
-
-      - name: Test (the new tool reads the fixture, writes one working copy in turns with the other one, sandbox, …)
-        id: tests
-        continue-on-error: ${{ matrix.tool == 'bd' }}
-        working-directory: Packages/BeadsKit
-        shell: bash # with pipefail
-        run: swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
-
-      - name: Debug build (embeds and signs dolt and bd)
-        if: steps.licences.outcome != 'failure' # without them it fails on purpose
-        run: |
-          xcodegen generate --quiet
-          xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
-            -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build -quiet
-
-      - name: Open pull request
-        env:
-          GH_TOKEN: ${{ github.token }}
-          LICENCES: ${{ steps.licences.outcome }}
-          TESTS: ${{ steps.tests.outcome }}
-        run: ./.github/scripts/open-update-pr.sh
-
-      # Only the newest update of a tool stays open. Touches only pull requests opened by this workflow's bot, and none
-      # that somebody else has pushed to: that would delete their work.
-      - name: Close superseded pull requests
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          new="$(gh pr view "deps/$TOOL-$VERSION" --json number --jq .number)"
-          open="$(gh pr list --state open --base main --limit 100 --json number,headRefName,author,isCrossRepository --jq '
-            .[] | select(.author.login == "app/github-actions" and (.isCrossRepository | not))
-                | select(.headRefName | test("^deps/'"$TOOL"'-[0-9.]+$")) | .headRefName')"
-          for branch in $open; do
-            version="${branch#"deps/$TOOL-"}"
-            newest="$(printf '%s\n%s\n' "$version" "$VERSION" | sort -V | tail -1)"
-            if [ "$version" = "$VERSION" ] || [ "$newest" != "$VERSION" ]; then continue; fi
-            others="$(gh pr view "$branch" --json commits --jq '
-              [.commits[].authors[].email | select(. != "41898282+github-actions[bot]@users.noreply.github.com")] | length')"
-            if [ "$others" != 0 ]; then echo "$branch has commits by somebody else: left open"; continue; fi
-            gh pr close "$branch" --comment "Superseded by #$new." --delete-branch
-          done
+    # The most that a job of update-tool.yml can get. Only the one that never runs the new tool asks for it.
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    uses: ./.github/workflows/update-tool.yml
+    with:
+      tool: ${{ matrix.tool }}
+      version: ${{ matrix.version }}
+      repository: ${{ matrix.repository }}

@@ -131,6 +131,11 @@ Both tools are pinned (version + sha256), in `scripts/fetch-dolt.sh` and `script
   `deps/dolt-<version>` or `deps/bd-<version>` assigned to the repository owner, closing the older ones it replaces (not
   those that somebody else has pushed to). Merge it; users get it with the next app release. Release right away only for
   an urgent fix. Needs Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
+
+  Until it is merged, a new release never runs next to a token that may write. In `update-tool.yml`, the job "Test" runs
+  it and can only read; "Open pull request" can write, pins the version itself and never runs it. The second job takes
+  the logs, the results and the licences from the first one, but a malicious release could forge those: green tests
+  don't prove that it is harmless. Read the release notes and the change before merging.
 - **dolt by hand:** `scripts/update-dolt.sh 2.8.0` (downloads, records the sha256, fetches), then `swift test`.
 - **bd by hand:** see the next section.
 
@@ -181,6 +186,8 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 `.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests, a Debug build and the tests of the app
 model on every pull request to `main` and every push to `main`. "Tests and build" is a required status check for merging
 into `main`. The workflow that opens the PRs for new tools starts it for them (a bot's PR doesn't trigger workflows).
+A second job, "Update scripts", tests the script that opens those PRs; run it by hand with
+`.github/scripts/test-open-update-pr.sh`.
 
 All macOS jobs use GitHub's macOS 27 image (label `xcode-27`) with its default Xcode. The app also supports macOS 26,
 but nothing in CI tests it there: check a release on macOS 26 by hand.

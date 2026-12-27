@@ -54,7 +54,8 @@ it. The steps by hand stay.
 - For `dolt`, a failing test still means no pull request.
 - The app still edits only projects at the schema of the bundled `bd`, and never upgrades a schema.
 - The new tool runs in a job that holds a token with write access to the repository. That is already so for `dolt`.
-  Running it in a job without the token is worth doing, but separately: it gets its own bead **[call]**.
+  Running it in a job without the token is worth doing, but separately: it gets its own bead **[call]**. Done since, see
+  [the design of 2026-12-27](2026-12-27-tool-update-jobs-design.md).
 
 ## Approaches
 

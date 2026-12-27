@@ -1,0 +1,164 @@
+# One new version of dolt or bd, for update-tools.yml: tests it, then opens the pull request.
+#
+# A new release could be malicious, so it never shares a job with a token that may write. `test` runs it with read
+# access only. `pull-request` may write and never runs it: it pins the version itself, and takes the results of `test`
+# for data that may be forged (see open-update-pr.sh). GitHub throws the runner away after each job.
+name: Update tool
+
+on:
+  workflow_call:
+    inputs:
+      tool:
+        description: dolt or bd
+        required: true
+        type: string
+      version:
+        description: The new version, without the leading v
+        required: true
+        type: string
+      repository:
+        description: The repository of the tool, for the link to the release notes
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  # Inputs go through env, never interpolated into scripts.
+  TOOL: ${{ inputs.tool }}
+  VERSION: ${{ inputs.version }}
+  REPOSITORY: ${{ inputs.repository }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: read # and nothing else, ever: this job runs the new tool
+    outputs:
+      tests: ${{ steps.tests.outcome }}
+      licences: ${{ steps.licences.outcome }}
+      old-schema: ${{ steps.pin.outputs.old-schema }}
+      new-schema: ${{ steps.pin.outputs.new-schema }}
+      sha256: ${{ steps.pin.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Fetch the pinned tools
+        run: |
+          ./scripts/fetch-dolt.sh
+          ./scripts/fetch-bd.sh
+
+      - name: Pin the new version
+        id: pin
+        run: |
+          old_schema="$(./scripts/bd-schema.sh)"
+          "./scripts/update-$TOOL.sh" "$VERSION"
+          new_schema="$(./scripts/bd-schema.sh)"
+          {
+            echo "old-schema=$old_schema"
+            echo "new-schema=$new_schema"
+            echo "sha256=$(sed -n 's/^[A-Z]*_SHA256="\([0-9a-f]*\)".*/\1/p' "scripts/fetch-$TOOL.sh")"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install the build tools
+        run: |
+          brew install xcodegen
+          if [ "$TOOL" = bd ]; then brew install go; fi # for collect-bd-licenses.sh
+
+      # A failure here and in the tests may be something for a person to decide: open-update-pr.sh finds out.
+      - name: Collect the licences of the libraries in bd
+        id: licences
+        if: inputs.tool == 'bd'
+        continue-on-error: true
+        shell: bash # with pipefail, unlike the default: otherwise `tee` hides the failure
+        run: ./scripts/collect-bd-licenses.sh 2>&1 | tee "$RUNNER_TEMP/licences.log"
+
+      - name: Test (the new tool reads the fixture, writes one working copy in turns with the other one, sandbox, …)
+        id: tests
+        continue-on-error: ${{ inputs.tool == 'bd' }}
+        working-directory: Packages/BeadsKit
+        shell: bash # with pipefail
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
+
+      - name: Debug build (embeds and signs dolt and bd)
+        if: steps.licences.outcome != 'failure' # without them it fails on purpose
+        run: |
+          xcodegen generate --quiet
+          xcodebuild -project BeadsDesktop.xcodeproj -scheme BeadsDesktop -destination "platform=macOS,arch=arm64" \
+            -derivedDataPath build/DerivedData CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= build -quiet
+
+      # Only if nothing above has failed: without a report there is no pull request.
+      - name: Gather the report
+        run: |
+          mkdir "$RUNNER_TEMP/report"
+          cp "$RUNNER_TEMP/test.log" "$RUNNER_TEMP/report/"
+          if [ "$TOOL" = bd ]; then
+            cp "$RUNNER_TEMP/licences.log" Resources/Licenses/bd-libraries-LICENSES.txt "$RUNNER_TEMP/report/"
+          fi
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: report-${{ inputs.tool }}
+          path: ${{ runner.temp }}/report
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true # when the job is run again
+
+  # Holds a token that may write. Never add anything here that runs the new tool or something that `test` has made:
+  # scripts/fetch-*.sh, bd-schema.sh, collect-bd-licenses.sh, the tests, a build.
+  pull-request:
+    name: Open pull request
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write # start CI for the PR branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Pin the new version, without running it
+        run: |
+          echo "OLD=$(sed -n 's/^[A-Z]*_VERSION="\(.*\)"/\1/p' "scripts/fetch-$TOOL.sh")" >> "$GITHUB_ENV"
+          "./scripts/update-$TOOL.sh" --pin-only "$VERSION"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: report-${{ inputs.tool }}
+          path: ${{ runner.temp }}/report
+
+      - name: Open pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT: ${{ runner.temp }}/report
+          TESTS: ${{ needs.test.outputs.tests }}
+          LICENCES: ${{ needs.test.outputs.licences }}
+          OLD_SCHEMA: ${{ needs.test.outputs.old-schema }}
+          NEW_SCHEMA: ${{ needs.test.outputs.new-schema }}
+          SHA256: ${{ needs.test.outputs.sha256 }}
+        run: ./.github/scripts/open-update-pr.sh
+
+      # Only the newest update of a tool stays open. Touches only pull requests opened by this workflow's bot, and none
+      # that somebody else has pushed to: that would delete their work.
+      - name: Close superseded pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          new="$(gh pr view "deps/$TOOL-$VERSION" --json number --jq .number)"
+          open="$(gh pr list --state open --base main --limit 100 --json number,headRefName,author,isCrossRepository --jq '
+            .[] | select(.author.login == "app/github-actions" and (.isCrossRepository | not))
+                | select(.headRefName | test("^deps/'"$TOOL"'-[0-9.]+$")) | .headRefName')"
+          for branch in $open; do
+            version="${branch#"deps/$TOOL-"}"
+            newest="$(printf '%s\n%s\n' "$version" "$VERSION" | sort -V | tail -1)"
+            if [ "$version" = "$VERSION" ] || [ "$newest" != "$VERSION" ]; then continue; fi
+            others="$(gh pr view "$branch" --json commits --jq '
+              [.commits[].authors[].email | select(. != "41898282+github-actions[bot]@users.noreply.github.com")] | length')"
+            if [ "$others" != 0 ]; then echo "$branch has commits by somebody else: left open"; continue; fi
+            gh pr close "$branch" --comment "Superseded by #$new." --delete-branch
+          done
