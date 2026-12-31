@@ -55,14 +55,17 @@ it gives up. It calls only `gh api` and `sleep`.
   | `second_attempt_passes` | no runner, success | 1, after 300 | 0 |
   | `third_attempt_passes` | no runner, no runner, success | 2, after 300 and 600 | 0 |
   | `tests_fail` | failure with a runner | 0 | 0 |
+  | `tests_hang` | cancelled by the time limit, on a runner | 0 | 0 |
   | `tests_fail_later` | no runner, failure with a runner | 1 | 0 |
   | `cancelled` | cancelled in the queue | 0 | 0 |
   | `one_real_failure` | one job without a runner, one failed | 0 | 0 |
   | `gives_up` | six times no runner | 5, after 300, 600, 1200, 2400, 4800 | 1, with `::error::` |
   | `newer_run` | no runner; a newer run appears in the pause | 0 | 0 |
+  | `newer_run_after_a_refusal` | no runner; the newer run appears while GitHub refuses a new attempt | 0 | 0 |
   | `newer_run_of_a_fork` | no runner; the newer run has the same branch name in another repository | 1 | 0 |
   | `person_was_first` | no runner; a person runs it again in the pause; success | 0 by the script | 0 |
-  | `requests_fail` | no runner, success; every other request fails with JSON on stdout | 1 | 0 |
+  | `requests_fail` | no runner, success; each request fails the first time, with JSON on stdout | 1 | 0 |
+  | `new_attempt_refused` | no runner; GitHub answers, but starts no new attempt | 0 | 1, with `::error::` |
   | `answer_lost` | no runner, success; the new attempt starts, but its request reports a failure | 1 | 0 |
   | `github_is_down` | every request fails | 0 | 1, with `::error::` |
   | `names` | – | every workflow named in `rerun.yml` exists | – |

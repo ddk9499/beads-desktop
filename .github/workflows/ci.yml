@@ -51,7 +51,7 @@ jobs:
 
   update-scripts:
     name: Update scripts
-    runs-on: ubuntu-latest # as the job of update-tool.yml that opens the pull request
+    runs-on: ubuntu-latest # as the jobs that run these scripts, in update-tool.yml and rerun.yml
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -61,3 +61,6 @@ jobs:
 
       - name: Test fetching dolt and bd without running them (with a stand-in for curl)
         run: ./.github/scripts/test-fetch-tools.sh
+
+      - name: Test running CI and Release again without a runner (with stand-ins for gh and sleep)
+        run: ./.github/scripts/test-rerun-without-runner.sh

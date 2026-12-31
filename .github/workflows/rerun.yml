@@ -1,0 +1,37 @@
+# Runs CI and Release again if GitHub had no macOS runner for them. It ends such a job after 15 minutes ("The job was
+# not acquired by Runner of type hosted even after multiple attempts"), often several in a row. Nothing has run then, so
+# another attempt hides no failure: failed tests and builds are left alone.
+#
+# At most five more attempts, over about four hours. To stop them, cancel the run of this workflow.
+#
+# `workflow_run` takes this file, and the checkout the script, from main and not from the pull request: never check out
+# or run anything of the run that failed, because this job holds a token that may write.
+name: Rerun
+
+on:
+  workflow_run:
+    workflows: [CI, Release] # by `name`
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Run again
+    # Only after the first attempt: the script waits for the others itself.
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1
+    runs-on: ubuntu-latest # free for a public repository, however long it waits
+    timeout-minutes: 330 # 155 of pauses, 5 × 15 without a runner, and a last attempt that waits, too, and passes
+    permissions:
+      actions: write # start another attempt
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: ./.github/scripts/rerun-without-runner.sh
