@@ -84,7 +84,8 @@ as `v0.2.0` (or `gh workflow run release.yml -f tag=v0.2.0`). The workflow (`.gi
 the tag on the built commit and a GitHub Release with `BeadsDesktop-<version>.dmg` and its `.sha256`, then deletes the
 keychain. It embeds and signs `dolt` and `bd` but never runs them, because the certificate is in the same job; only the
 step that publishes gets a token that may write. If GitHub has no runner for it, it starts again by itself, so the release
-may appear up to about four hours later (see "CI"). Repository secrets it needs:
+may appear up to about four hours later (how to stop it: see "CI"). It doesn't if you start another release in the
+meantime, whatever its tag. Repository secrets it needs:
 
 | Secret | Value |
 |---|---|
@@ -195,7 +196,8 @@ merge: `main` then has the files that were just tested, as long as the branch wa
 
 GitHub doesn't always have a macOS runner: after 15 minutes it ends the job with "not acquired by Runner", and nothing has
 run. Then `.github/workflows/rerun.yml` starts CI or Release again, after 5, 10, 20, 40 and 80 minutes, unless there is a
-newer run for the same branch. Failed tests and builds are not repeated. To stop it, cancel the run of "Rerun" in Actions.
+newer run for the same branch. Failed tests and builds are not repeated. To stop it, cancel the run "Rerun: …" in Actions,
+and then the run of CI or Release itself if it is waiting or running: that one goes on without "Rerun".
 
 A second job of CI, "Update scripts", tests the script that opens the PRs for new tools, the two that fetch the tools and
 the one that starts runs again. By hand: `.github/scripts/test-open-update-pr.sh`, `test-fetch-tools.sh` and

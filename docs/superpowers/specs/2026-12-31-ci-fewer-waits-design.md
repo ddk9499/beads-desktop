@@ -22,7 +22,8 @@ The repository is public, so standard runners are free. The goal is less waiting
      stay as they are.
    - After a pause of 5, 10, 20, 40 and 80 minutes: at most five times, over about four hours. Then it fails and says so.
    - Not if there is a newer run of the same workflow for the same branch: running the old one again would cancel it.
-   - If a person runs it again first, that attempt counts, and there is no second one.
+   - If a person runs it again first, that attempt counts, and there is no second one. An attempt that a person starts
+     later, for example after a real failure, is followed in the same way.
 
 ## Approaches
 
@@ -37,7 +38,8 @@ The repository is public, so standard runners are free. The goal is less waiting
 - Two pull requests that work alone but not together are noticed only if the second one is updated before its merge.
   The setting "Require branches to be up to date before merging" (Settings → Branches) makes sure of that.
 - The job of `rerun.yml` may wait for hours, on a standard Ubuntu runner, which is free for a public repository.
-- A release may appear up to about four hours after it was started. To stop that, cancel the run of `rerun.yml`.
+- A release may appear up to about four hours after it was started. To stop that, cancel the run of `rerun.yml` and then
+  the release, if it is waiting or running. A newer release, whatever its tag, takes the place of one that waits.
 
 ## Security
 
@@ -54,4 +56,5 @@ of our own. `update-tools.yml` waits for the same runners, but is not covered ye
 
 - The script: tests with a stand-in for `gh` that answers as GitHub's API did for these runs (job "Update scripts").
 - `workflow_run` works only from `main`. So the rest is seen after the merge: no CI run for the merge itself, and the
-  next attempt without a runner is followed by another one.
+  next attempt without a runner is followed by another one. GitHub's documentation doesn't say whether `workflow_run`
+  starts for the CI of the pull requests for new tools, which a workflow's token starts. If not, they are not covered.

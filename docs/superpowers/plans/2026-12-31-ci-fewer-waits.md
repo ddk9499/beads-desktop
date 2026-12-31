@@ -68,13 +68,15 @@ it gives up. It calls only `gh api` and `sleep`.
   | `new_attempt_refused` | no runner; GitHub answers, but starts no new attempt | 0 | 1, with `::error::` |
   | `answer_lost` | no runner, success; the new attempt starts, but its request reports a failure | 1 | 0 |
   | `github_is_down` | every request fails | 0 | 1, with `::error::` |
+  | `after_an_attempt_by_a_person` | a real failure; a person starts attempt 2: no runner; success | 1 | 0 |
+  | `which_attempts` | – | `rerun.yml` leaves out the attempts of the script, and has one group for each run | – |
   | `names` | – | every workflow named in `rerun.yml` exists | – |
 
 - [ ] **Step 2:** Run them: all fail, the script doesn't exist.
 - [ ] **Step 3: Script.** It waits for the end of an attempt newer than the last one it saw, asking once a minute; a failed
   request is asked again, up to 30 times.
-- [ ] **Step 4: Workflow.** `workflow_run` of `[CI, Release]`, `completed`; the job runs only for `conclusion == 'failure'`
-  and `run_attempt == 1`; `ubuntu-latest`, 330 minutes; `actions: write` and `contents: read`.
+- [ ] **Step 4: Workflow.** `workflow_run` of `[CI, Release]`, `completed`; the job runs only for `conclusion == 'failure'`,
+  and not for attempts that the script has started; `ubuntu-latest`, 330 minutes; `actions: write` and `contents: read`.
 - [ ] **Step 5:** All cases pass on macOS and in an Ubuntu container; `actionlint` and `shellcheck` accept the new files.
   "Update scripts" in `ci.yml` runs the tests. README describes the attempts, and how to stop them.
 - [ ] **Step 6: Commit** as "Run CI and Release again when GitHub had no runner".
@@ -84,3 +86,4 @@ it gives up. It calls only `gh api` and `sleep`.
 - [ ] **Step 1:** Push `ci/fewer-waits` and open a pull request; "Tests and build" and "Update scripts" pass.
 - [ ] **Step 2:** After the merge, no CI run starts for `main`.
 - [ ] **Step 3:** When GitHub next has no runner for CI or Release, a new attempt starts after five minutes.
+- [ ] **Step 4:** See whether "Rerun" also starts for a failed CI run of a pull request for a new tool.

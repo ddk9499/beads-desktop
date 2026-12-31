@@ -153,6 +153,22 @@ case_answer_lost() { new_case no-runner success; touch "$CASE/lose-answer"; ends
 case_github_is_down() { new_case no-runner; echo always > "$CASE/trouble"; ends 1; new_attempts 0; pauses; }
 # For example without the permission.
 case_new_attempt_refused() { new_case no-runner; echo no-new-attempts > "$CASE/trouble"; ends 1; pauses 300; }
+# A person has started attempt 2 after a real failure: the script begins with that one.
+case_after_an_attempt_by_a_person() {
+  new_case tests-fail no-runner success; echo 2 > "$CASE/attempt"; ends 0; new_attempts 1; pauses 300
+}
+# The conditions of rerun.yml. It must not follow the attempts of the script: another five after each would never end.
+case_which_attempts() {
+  new_case; touch "$CASE/output"
+  condition="$(sed -n '/^    if: /,/^    [a-z-]*: /p' "$WORKFLOWS/rerun.yml" | tr -s ' \n' ' ')"
+  for part in "conclusion == 'failure' && (" "run_attempt == 1 || " "triggering_actor.login != 'github-actions[bot]')"; do
+    [[ $condition == *"$part"* ]] || fail "the condition lacks: $part"
+  done
+  # Two scripts for one run would start two attempts.
+  # shellcheck disable=SC2016 # GitHub's expression, not one of the shell
+  grep -qxF '      group: rerun-${{ github.event.workflow_run.id }}' "$WORKFLOWS/rerun.yml" || fail "no group for each run"
+  grep -qxF '      cancel-in-progress: false' "$WORKFLOWS/rerun.yml" || fail "a new one stops the old one"
+}
 # workflow_run finds workflows by name: after a renaming it would never start, without an error.
 case_names() {
   new_case; touch "$CASE/output"
