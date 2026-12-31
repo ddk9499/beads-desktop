@@ -3,7 +3,8 @@
 # and longer pauses. Follows the run to its end, because GitHub doesn't promise to report the end of an attempt that was
 # started with the token of a workflow.
 #
-# From this job: GITHUB_REPOSITORY, RUN_ID and GH_TOKEN (actions: write). Tests: test-rerun-without-runner.sh.
+# From this job: GITHUB_REPOSITORY, RUN_ID, RUN_ATTEMPT (that has ended) and GH_TOKEN (actions: write).
+# Tests: test-rerun-without-runner.sh.
 set -euo pipefail
 run="repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID"
 
@@ -59,6 +60,7 @@ start_next() {
 }
 
 wait_for_end
+if [ "$attempt" != "$RUN_ATTEMPT" ]; then echo "There is a later attempt already: nothing more to do."; exit 0; fi
 details="$(ask "$run" --jq '"\(.workflow_id) \(.event) \(.head_repository.id) \(.head_branch)"')"
 read -r workflow event repository branch <<< "$details"
 

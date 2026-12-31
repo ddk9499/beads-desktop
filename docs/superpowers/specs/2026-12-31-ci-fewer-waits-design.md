@@ -55,6 +55,9 @@ of our own. `update-tools.yml` waits for the same runners, but is not covered ye
 ## How it is proved
 
 - The script: tests with a stand-in for `gh` that answers as GitHub's API did for these runs (job "Update scripts").
+- Another public project has the same problem and sends the same request with a workflow's token: its jobs without a
+  runner ran again and passed at the third attempt (run 52820320202 of `marketcalls/openalgo`). GitHub names
+  `github-actions[bot]` as the one who started such attempts, which is how `rerun.yml` leaves them out.
 - `workflow_run` works only from `main`. So the rest is seen after the merge: no CI run for the merge itself, and the
   next attempt without a runner is followed by another one. GitHub's documentation doesn't say whether `workflow_run`
   starts for the CI of the pull requests for new tools, which a workflow's token starts. If not, they are not covered.

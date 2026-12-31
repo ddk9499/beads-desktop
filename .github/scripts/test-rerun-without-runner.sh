@@ -87,7 +87,7 @@ export PATH="$ALL/bin:$PATH"
 
 # new_case <how each attempt ends>...
 new_case() {
-  export CASE GITHUB_REPOSITORY=owner/app RUN_ID=1000
+  export CASE GITHUB_REPOSITORY=owner/app RUN_ID=1000 RUN_ATTEMPT=1
   CASE="$(mktemp -d "$ALL/case.XXXXXX")"
   printf '%s\n' "$@" > "$CASE/attempts"
   echo 1 > "$CASE/attempt"; echo 0 > "$CASE/lag"
@@ -155,7 +155,11 @@ case_github_is_down() { new_case no-runner; echo always > "$CASE/trouble"; ends 
 case_new_attempt_refused() { new_case no-runner; echo no-new-attempts > "$CASE/trouble"; ends 1; pauses 300; }
 # A person has started attempt 2 after a real failure: the script begins with that one.
 case_after_an_attempt_by_a_person() {
-  new_case tests-fail no-runner success; echo 2 > "$CASE/attempt"; ends 0; new_attempts 1; pauses 300
+  new_case tests-fail no-runner success; echo 2 > "$CASE/attempt"; RUN_ATTEMPT=2; ends 0; new_attempts 1; pauses 300
+}
+# A person has started attempt 2 while another script was at work. That one has followed it, and gave up after attempt 3.
+case_another_script_was_there() {
+  new_case no-runner no-runner no-runner success; echo 3 > "$CASE/attempt"; RUN_ATTEMPT=2; ends 0; new_attempts 0; pauses
 }
 # The conditions of rerun.yml. It must not follow the attempts of the script: another five after each would never end.
 case_which_attempts() {

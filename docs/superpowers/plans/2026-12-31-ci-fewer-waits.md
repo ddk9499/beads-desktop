@@ -44,7 +44,7 @@ only job runs a script that follows the run and asks GitHub for another attempt 
 **Files:** Create `.github/scripts/rerun-without-runner.sh`, `.github/scripts/test-rerun-without-runner.sh`,
 `.github/workflows/rerun.yml`. Modify `.github/workflows/ci.yml` (job "Update scripts"), `README.md` ("Releases", "CI").
 
-**Interfaces:** the script reads `GITHUB_REPOSITORY`, `RUN_ID` and `GH_TOKEN`; exit 0 if there is nothing more to do, 1 if
+**Interfaces:** the script reads `GITHUB_REPOSITORY`, `RUN_ID`, `RUN_ATTEMPT` and `GH_TOKEN`; exit 0 if there is nothing more to do, 1 if
 it gives up. It calls only `gh api` and `sleep`.
 
 - [ ] **Step 1: Tests**, in the style of `test-open-update-pr.sh`, with stand-ins for `gh` and `sleep`. Each case lists how
@@ -69,6 +69,7 @@ it gives up. It calls only `gh api` and `sleep`.
   | `answer_lost` | no runner, success; the new attempt starts, but its request reports a failure | 1 | 0 |
   | `github_is_down` | every request fails | 0 | 1, with `::error::` |
   | `after_an_attempt_by_a_person` | a real failure; a person starts attempt 2: no runner; success | 1 | 0 |
+  | `another_script_was_there` | the event was for attempt 2, but attempt 3 has ended as well | 0 | 0 |
   | `which_attempts` | – | `rerun.yml` leaves out the attempts of the script, and has one group for each run | – |
   | `names` | – | every workflow named in `rerun.yml` exists | – |
 
