@@ -186,8 +186,12 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 ## CI
 
 `.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests, a Debug build and the tests of the app
-model on every pull request to `main` and every push to `main`. "Tests and build" is a required status check for merging
-into `main`. The workflow that opens the PRs for new tools starts it for them (a bot's PR doesn't trigger workflows).
+model on every pull request to `main`. "Tests and build" is a required status check for merging into `main`. The workflow
+that opens the PRs for new tools starts it for them (a bot's PR doesn't trigger workflows). CI doesn't run again after the
+merge: `main` then has the files that were just tested, as long as the branch was up to date. Settings → Branches →
+"Require branches to be up to date before merging" makes sure of that. To check `main` anyway, run
+`gh workflow run ci.yml`.
+
 A second job, "Update scripts", tests the script that opens those PRs and the two that fetch the tools; run it by hand
 with `.github/scripts/test-open-update-pr.sh` and `.github/scripts/test-fetch-tools.sh`.
 
