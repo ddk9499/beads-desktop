@@ -32,7 +32,7 @@ The repository is public, so standard runners are free. The goal is less waiting
 |---|---|---|
 | Runs on `main` | none; skip if the same files were tested; keep | none: comparing files is one more job with its own logic |
 | Who runs it again | one job that follows the run to its end; one job per failed attempt | one job: GitHub's documentation doesn't say whether an attempt started with a workflow's token triggers `workflow_run` again |
-| What "no runner" is | the state of the jobs (`cancelled`, `runner_id` 0, in a run that failed); the text of the annotation | the state: the text is for people and may change |
+| What "no runner" is | the state of the jobs (`cancelled`, `runner_id` 0 or null, in a run that failed); the text of the annotation | the state: the text is for people and may change |
 
 ## What it costs
 

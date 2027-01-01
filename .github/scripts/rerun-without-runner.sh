@@ -34,10 +34,10 @@ wait_for_end() {
   done
   attempt="$number" no_runner=false
   # Jobs that GitHub gives up on are cancelled, in a run that failed. If a person or a newer push cancels them, the run
-  # is cancelled as well.
+  # is cancelled as well. Without a runner, its id is 0 or null.
   if [ "$conclusion" = failure ]; then
     no_runner="$(ask "$run/jobs" --jq '[.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
-      | length > 0 and all(.conclusion == "cancelled" and .runner_id == 0)')"
+      | length > 0 and all(.conclusion == "cancelled" and (.runner_id // 0) == 0)')"
   fi
 }
 

@@ -51,13 +51,14 @@ case "$method $path" in
     [ "$lag" != 2 ] || attempt=$((attempt - 1))
     end="$(sed -n "${attempt}p" "$CASE/attempts")"
     [ "$lag" != 1 ] || status=queued end=""
-    case "$end" in no-runner | tests-fail | tests-hang | mixed) end=failure ;; esac
+    case "$end" in no-runner | no-runner-null | tests-fail | tests-hang | mixed) end=failure ;; esac
     jq -n --argjson attempt "$attempt" --arg status "$status" --arg end "$end" --arg event "$event" '{id: 1000,
       run_attempt: $attempt, status: $status, conclusion: (if $end == "" then null else $end end), workflow_id: 7,
       event: $event, head_branch: "feat/a&b=c", head_repository: {id: 5}}' | answer ;;
   "GET $run/jobs")
     case "$(sed -n "${attempt}p" "$CASE/attempts")" in
       no-runner) jobs='[["success", 11], ["skipped", 0], ["cancelled", 0]]' ;;
+      no-runner-null) jobs='[["success", 11], ["skipped", null], ["cancelled", null]]' ;;
       tests-fail) jobs='[["success", 11], ["failure", 12]]' ;;
       tests-hang) jobs='[["success", 11], ["cancelled", 12]]' ;;
       mixed) jobs='[["failure", 11], ["cancelled", 0]]' ;;
@@ -118,6 +119,8 @@ pauses() {
 }
 
 case_second_attempt_passes() { new_case no-runner success; ends 0; new_attempts 1; pauses 300; }
+# For jobs that never started, also in called workflows such as update-tool.yml, GitHub gives 0 or null.
+case_runner_is_null() { new_case no-runner-null success; ends 0; new_attempts 1; pauses 300; }
 case_third_attempt_passes() { new_case no-runner no-runner success; ends 0; new_attempts 2; pauses 300 600; }
 case_tests_fail() { new_case tests-fail; ends 0; new_attempts 0; pauses; }
 # Longer than timeout-minutes: cancelled as well, but on a runner.
