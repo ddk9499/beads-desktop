@@ -2,8 +2,8 @@
 # Downloads the pinned dolt release into Vendor/dolt/dolt and verifies its checksum. Never runs it: the release job calls
 # this script next to the signing certificate. Tests: .github/scripts/test-fetch-tools.sh.
 set -eu
-DOLT_VERSION="2.8.4"
-DOLT_SHA256="88ff2609831cbba73b25d26b6ce72ce77f7b128ee90f955c75a7db0213d9791a"  # dolt-darwin-arm64.tar.gz
+DOLT_VERSION="2.9.1"
+DOLT_SHA256="9774d944d6a36cafba581b5a34657985da1833e1e85888bee37dee534421c1e0"  # dolt-darwin-arm64.tar.gz
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/Vendor/dolt"
 # Written last: the sha256 of the release that Vendor/ comes from, of the program and of the licence.
