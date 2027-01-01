@@ -83,7 +83,9 @@ as `v0.2.0` (or `gh workflow run release.yml -f tag=v0.2.0`). The workflow (`.gi
 `scripts/build-release.sh --dmg` (version = tag without `v`, build number = run number, Team ID verified), creates
 the tag on the built commit and a GitHub Release with `BeadsDesktop-<version>.dmg` and its `.sha256`, then deletes the
 keychain. It embeds and signs `dolt` and `bd` but never runs them, because the certificate is in the same job; only the
-step that publishes gets a token that may write. Repository secrets it needs:
+step that publishes gets a token that may write. If GitHub has no runner for it, it starts again by itself, so the release
+may appear up to about four hours later (how to stop it: see "CI"). It doesn't if you start another release in the
+meantime, whatever its tag. Repository secrets it needs:
 
 | Secret | Value |
 |---|---|
@@ -133,6 +135,7 @@ what they fetch; they compare checksums, also to see whether `Vendor/` is up to 
   `deps/dolt-<version>` or `deps/bd-<version>` assigned to the repository owner, closing the older ones it replaces (not
   those that somebody else has pushed to). Merge it; users get it with the next app release. Release right away only for
   an urgent fix. Needs Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
+  If GitHub has no macOS runner for it, it is started again like CI (see [CI](#ci)).
 
   Until it is merged, a new release never runs next to a token that may write. In `update-tool.yml`, the job "Test" runs
   it and can only read; "Open pull request" can write, pins the version itself and never runs it. The second job takes
@@ -186,10 +189,20 @@ so for notifications sign with an Apple Development certificate (free Apple ID i
 ## CI
 
 `.github/workflows/ci.yml` fetches `dolt` and `bd`, then runs the BeadsKit tests, a Debug build and the tests of the app
-model on every pull request to `main` and every push to `main`. "Tests and build" is a required status check for merging
-into `main`. The workflow that opens the PRs for new tools starts it for them (a bot's PR doesn't trigger workflows).
-A second job, "Update scripts", tests the script that opens those PRs and the two that fetch the tools; run it by hand
-with `.github/scripts/test-open-update-pr.sh` and `.github/scripts/test-fetch-tools.sh`.
+model on every pull request to `main`. "Tests and build" is a required status check for merging into `main`. The workflow
+that opens the PRs for new tools starts it for them (a bot's PR doesn't trigger workflows). CI doesn't run again after the
+merge: `main` then has the files that were just tested, as long as the branch was up to date. Settings → Branches →
+"Require branches to be up to date before merging" makes sure of that. To check `main` anyway, run
+`gh workflow run ci.yml`.
+
+GitHub doesn't always have a macOS runner: after 15 minutes it ends the job with "not acquired by Runner", and nothing has
+run. Then `.github/workflows/rerun.yml` starts CI, Release or Update tools again, after 5, 10, 20, 40 and 80 minutes,
+unless there is a newer run for the same branch. Failed tests and builds are not repeated. To stop it, cancel the run
+"Rerun: …" in Actions, and then the run that it follows if that one is waiting or running: it goes on without "Rerun".
+
+A second job of CI, "Update scripts", tests the script that opens the PRs for new tools, the two that fetch the tools and
+the one that starts runs again. By hand: `.github/scripts/test-open-update-pr.sh`, `test-fetch-tools.sh` and
+`test-rerun-without-runner.sh` in the same folder.
 
 All macOS jobs use GitHub's macOS 27 image (label `xcode-27`) with its default Xcode. The app also supports macOS 26,
 but nothing in CI tests it there: check a release on macOS 26 by hand.

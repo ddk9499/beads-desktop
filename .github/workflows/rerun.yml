@@ -1,0 +1,48 @@
+# Runs CI, Release and Update tools again if GitHub had no macOS runner for them. It ends such a job after 15 minutes
+# ("The job was not acquired by Runner of type hosted even after multiple attempts"), often several in a row. Nothing
+# has run then, so another attempt hides no failure: failed tests and builds are left alone. Jobs that have passed don't
+# run again: if Update tools has opened the pull request for one tool, only the other one gets another attempt.
+#
+# At most five more attempts after one that a person (or an event) has started, over about four hours. To stop them,
+# cancel the run of this workflow, and then the run that it follows if that one is waiting or running: it goes on alone.
+#
+# `workflow_run` takes this file, and the checkout the script, from main and not from the pull request: never check out
+# or run anything of the run that failed, because this job holds a token that may write.
+name: Rerun
+run-name: "Rerun: ${{ github.event.workflow_run.name }} on ${{ github.event.workflow_run.head_branch }}"
+
+on:
+  workflow_run:
+    workflows: [CI, Release, Update tools] # by `name`
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Run again
+    # Not after the attempts that the script has started: it waits for these itself.
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' && (github.event.workflow_run.run_attempt == 1 ||
+      github.event.workflow_run.triggering_actor.login != 'github-actions[bot]')
+    # If a person starts an attempt while the script is at work, that one follows it. The second script waits, sees that
+    # there are later attempts, and ends.
+    concurrency:
+      group: rerun-${{ github.event.workflow_run.id }}
+      cancel-in-progress: false
+    runs-on: ubuntu-latest # free for a public repository, however long it waits
+    timeout-minutes: 330 # 155 of pauses, 5 × 15 without a runner, and a last attempt that waits, too, and passes
+    permissions:
+      actions: write # start another attempt
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: ./.github/scripts/rerun-without-runner.sh

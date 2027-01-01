@@ -1,11 +1,10 @@
-# Tests and a Debug build for every pull request to main and every push to main.
+# Tests and a Debug build for every pull request to main. Not again after the merge: main then has the files that were
+# tested here, if the branch was up to date (Settings → Branches → "Require branches to be up to date before merging").
 # Required status check for main: "Tests and build". "Update scripts" is not required.
 name: CI
 
 on:
   pull_request:
-    branches: [main]
-  push:
     branches: [main]
   workflow_dispatch: # also started by update-tool.yml for its PR branches (bot-opened PRs don't trigger CI)
 
@@ -52,7 +51,7 @@ jobs:
 
   update-scripts:
     name: Update scripts
-    runs-on: ubuntu-latest # as the job of update-tool.yml that opens the pull request
+    runs-on: ubuntu-latest # as the jobs that run these scripts, in update-tool.yml and rerun.yml
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -62,3 +61,6 @@ jobs:
 
       - name: Test fetching dolt and bd without running them (with a stand-in for curl)
         run: ./.github/scripts/test-fetch-tools.sh
+
+      - name: Test running CI and Release again without a runner (with stand-ins for gh and sleep)
+        run: ./.github/scripts/test-rerun-without-runner.sh
