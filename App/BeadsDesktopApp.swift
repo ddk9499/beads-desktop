@@ -89,6 +89,7 @@ struct RootView: View {
                                 }
                             }
                     }
+                    .onMove(perform: model.moveProjects)
                 }
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 250)
