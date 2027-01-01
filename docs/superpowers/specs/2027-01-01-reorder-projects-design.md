@@ -11,8 +11,8 @@ the ones they rarely open at the bottom. This changes rarely, so setting the ord
   system's own insertion line (`.onMove` on the existing `ForEach`).
 - **`AppModel`**: a method that moves projects in a copy of the list and saves it through `save(_:)`, like every other
   change to the list. Dropping a project where it was writes nothing.
-- **Storage**: no new format. `projects.json` is an array, and its order is the order in the sidebar. Files from older
-  versions keep working, and older versions can read the new ones.
+- **Storage**: no new format. `projects.json` holds the projects in an array, and its order is the order in the sidebar.
+  Files from older versions keep working, and older versions can read the new ones.
 - **`README.md`**: a sentence that says so.
 
 ## How it behaves
@@ -22,8 +22,8 @@ the ones they rarely open at the bottom. This changes rarely, so setting the ord
   on: they are tied to the project's id, not to its place.
 - A new project is added at the end, as before.
 - If the list can't be saved, the order stays as it was and the row goes back. A notice says so on the page of the
-  project that was dragged, as for a removal that fails. If another project is open, the notice is seen only after
-  switching.
+  project that was dragged, as for a removal that fails. If another project is open, the dragged one gets the orange mark
+  in the sidebar.
 
 ## What is not included
 
