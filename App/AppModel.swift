@@ -1,6 +1,7 @@
 import BeadsKit
 import Foundation
 import Observation
+import SwiftUI
 
 @MainActor @Observable
 final class AppModel {
@@ -205,6 +206,21 @@ final class AppModel {
             await running?.value
             await sending?.value
             await service?.remove(id)
+        }
+    }
+
+    /// The user has dragged projects to another place; the parameters are those of `onMove`. If the list can't be saved,
+    /// the order stays as it is.
+    func moveProjects(from offsets: IndexSet, to destination: Int) {
+        var changed = projects
+        changed.move(fromOffsets: offsets, toOffset: destination)
+        guard changed != projects else { return }
+        do {
+            try save(changed)
+        } catch {
+            for project in offsets.map({ projects[$0] }) {
+                note("\(project.displayName) was not moved. \(error)", in: project.id)
+            }
         }
     }
 
