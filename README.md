@@ -1,7 +1,8 @@
 # BeadsDesktop
 
 Native macOS app for [beads](https://github.com/gastownhall/beads) issue trackers, working only from a git
-remote URL over SSH — no local checkout of the project. It shows the issues and makes quick edits to them.
+remote URL over SSH — no local checkout of the project. It shows the issues and makes quick edits to them. Drag the
+projects in the sidebar up or down to put them in your order; it is kept on this Mac.
 
 - Bundle ID `uz.dkamaloff.beads`; display name set in `Config/App.xcconfig` (`APP_DISPLAY_NAME`).
 - macOS 26+ (supported: 26 and 27 — the two latest majors), Apple Silicon.

@@ -47,6 +47,23 @@ struct ProjectListTests {
         #expect(app.model.projects.isEmpty)
     }
 
+    @Test func anOrderThatCantBeSavedIsNotUsed() async throws {
+        let app = try TestApp(beads(issue("a")))
+        try await app.launch()
+        let other = try await app.model.addProject(address: "o/other", keyPath: nil)
+        try await until("the new project is synced") { app.model.state(of: other.id).board != nil && app.isIdle }
+
+        app.canSaveProjects = false
+        app.model.moveProjects(from: [0], to: 2)
+        #expect(app.model.projects.map(\.id) == [app.id, other.id])
+        #expect(app.notices.count == 1 && app.notices.allSatisfy { $0.hasPrefix("o/r was not moved. \(problem)") })
+        #expect(app.model.edits[other.id]?.notices.isEmpty == true)
+
+        app.canSaveProjects = true
+        app.model.moveProjects(from: [0], to: 2)
+        #expect(app.model.projects.map(\.id) == [other.id, app.id])
+    }
+
     @Test func aKeyThatCantBeSavedIsNotUsed() async throws {
         let app = try TestApp(beads(issue("a")))
         try await app.launch()
