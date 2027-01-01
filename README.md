@@ -135,6 +135,7 @@ what they fetch; they compare checksums, also to see whether `Vendor/` is up to 
   `deps/dolt-<version>` or `deps/bd-<version>` assigned to the repository owner, closing the older ones it replaces (not
   those that somebody else has pushed to). Merge it; users get it with the next app release. Release right away only for
   an urgent fix. Needs Settings → Actions → General → "Allow GitHub Actions to create and approve pull requests".
+  If GitHub has no macOS runner for it, it is started again like CI (see [CI](#ci)).
 
   Until it is merged, a new release never runs next to a token that may write. In `update-tool.yml`, the job "Test" runs
   it and can only read; "Open pull request" can write, pins the version itself and never runs it. The second job takes
@@ -195,9 +196,9 @@ merge: `main` then has the files that were just tested, as long as the branch wa
 `gh workflow run ci.yml`.
 
 GitHub doesn't always have a macOS runner: after 15 minutes it ends the job with "not acquired by Runner", and nothing has
-run. Then `.github/workflows/rerun.yml` starts CI or Release again, after 5, 10, 20, 40 and 80 minutes, unless there is a
-newer run for the same branch. Failed tests and builds are not repeated. To stop it, cancel the run "Rerun: …" in Actions,
-and then the run of CI or Release itself if it is waiting or running: that one goes on without "Rerun".
+run. Then `.github/workflows/rerun.yml` starts CI, Release or Update tools again, after 5, 10, 20, 40 and 80 minutes,
+unless there is a newer run for the same branch. Failed tests and builds are not repeated. To stop it, cancel the run
+"Rerun: …" in Actions, and then the run that it follows if that one is waiting or running: it goes on without "Rerun".
 
 A second job of CI, "Update scripts", tests the script that opens the PRs for new tools, the two that fetch the tools and
 the one that starts runs again. By hand: `.github/scripts/test-open-update-pr.sh`, `test-fetch-tools.sh` and

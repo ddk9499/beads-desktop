@@ -1,6 +1,7 @@
-# Runs CI and Release again if GitHub had no macOS runner for them. It ends such a job after 15 minutes ("The job was
-# not acquired by Runner of type hosted even after multiple attempts"), often several in a row. Nothing has run then, so
-# another attempt hides no failure: failed tests and builds are left alone.
+# Runs CI, Release and Update tools again if GitHub had no macOS runner for them. It ends such a job after 15 minutes
+# ("The job was not acquired by Runner of type hosted even after multiple attempts"), often several in a row. Nothing
+# has run then, so another attempt hides no failure: failed tests and builds are left alone. Jobs that have passed don't
+# run again: if Update tools has opened the pull request for one tool, only the other one gets another attempt.
 #
 # At most five more attempts after one that a person (or an event) has started, over about four hours. To stop them,
 # cancel the run of this workflow, and then the run that it follows if that one is waiting or running: it goes on alone.
@@ -12,7 +13,7 @@ run-name: "Rerun: ${{ github.event.workflow_run.name }} on ${{ github.event.work
 
 on:
   workflow_run:
-    workflows: [CI, Release] # by `name`
+    workflows: [CI, Release, Update tools] # by `name`
     types: [completed]
 
 permissions: {}

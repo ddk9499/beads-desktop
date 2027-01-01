@@ -48,10 +48,12 @@ start_next() {
     number="$(ask "$run" --jq .run_attempt)"
     # A person was first, or the answer to the last request got lost.
     if [ "$number" != "$attempt" ]; then return; fi
-    # It has the newer code, and CI would cancel it for this one. A fork may use the same name for its branch.
+    # It has the newer code, and CI would cancel it for this one. A fork may use the same name for its branch. Runs by
+    # hand and on a schedule do the same, but for a pull request CI tests something else: what the merge would give.
     newer="$(ask "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
-      -X GET -f "branch=$branch" -f "event=$event" \
-      --jq "[.workflow_runs[] | select(.id > $RUN_ID and .head_repository.id == $repository)] | length")"
+      -X GET -f "branch=$branch" \
+      --jq "[.workflow_runs[] | select(.id > $RUN_ID and .head_repository.id == $repository
+        and (.event == \"pull_request\") == (\"$event\" == \"pull_request\"))] | length")"
     if [ "$newer" != 0 ]; then echo "There is a newer run: this one stays as it is."; exit 0; fi
     if gh api -X POST "$run/rerun-failed-jobs" > /dev/null; then return; fi
     sleep 60

@@ -13,17 +13,17 @@ mkdir "$ALL/bin"
 cat > "$ALL/bin/gh" <<'EOF'
 #!/bin/bash
 # GitHub with one run, 1000. The files of the case: `attempts` has a line for each attempt, how it ends; `attempt` is
-# the number of the current one; `newer` holds newer runs. The answers have the fields that GitHub's API gave for real
-# runs.
+# the number of the current one; `event` has started the run; `newer` holds newer runs. The answers have the fields that
+# GitHub's API gave for real runs.
 set -euo pipefail
 echo "$*" >> "$CASE/gh.log"
 [ "$1" = api ]; shift
-method=GET filter=. path=""
+method=GET filter=. path="" only=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -X) method="$2"; shift ;;
     --jq) filter="$2"; shift ;;
-    -f) shift ;;
+    -f) case "$2" in event=*) only="${2#event=}" ;; esac; shift ;;
     -*) echo "unknown option $1" >&2; exit 1 ;;
     *) path="$1" ;;
   esac
@@ -43,7 +43,7 @@ case "$(cat "$CASE/trouble" 2>/dev/null)" in
   no-new-attempts) [ "$method" != POST ] || broken ;;
 esac
 
-attempt="$(cat "$CASE/attempt")" run="repos/owner/app/actions/runs/1000"
+attempt="$(cat "$CASE/attempt")" event="$(cat "$CASE/event")" run="repos/owner/app/actions/runs/1000"
 case "$method $path" in
   "GET $run")
     # At first after the request GitHub shows the old attempt, a minute later the new one, and then its end.
@@ -52,9 +52,9 @@ case "$method $path" in
     end="$(sed -n "${attempt}p" "$CASE/attempts")"
     [ "$lag" != 1 ] || status=queued end=""
     case "$end" in no-runner | tests-fail | tests-hang | mixed) end=failure ;; esac
-    jq -n --argjson attempt "$attempt" --arg status "$status" --arg end "$end" '{id: 1000, run_attempt: $attempt,
-      status: $status, conclusion: (if $end == "" then null else $end end), workflow_id: 7, event: "pull_request",
-      head_branch: "feat/a&b=c", head_repository: {id: 5}}' | answer ;;
+    jq -n --argjson attempt "$attempt" --arg status "$status" --arg end "$end" --arg event "$event" '{id: 1000,
+      run_attempt: $attempt, status: $status, conclusion: (if $end == "" then null else $end end), workflow_id: 7,
+      event: $event, head_branch: "feat/a&b=c", head_repository: {id: 5}}' | answer ;;
   "GET $run/jobs")
     case "$(sed -n "${attempt}p" "$CASE/attempts")" in
       no-runner) jobs='[["success", 11], ["skipped", 0], ["cancelled", 0]]' ;;
@@ -66,8 +66,9 @@ case "$method $path" in
     esac
     jq -n --argjson jobs "$jobs" '{jobs: ($jobs | map({conclusion: .[0], runner_id: .[1]}))}' | answer ;;
   "GET repos/owner/app/actions/workflows/7/runs")
-    jq -n --slurpfile newer "$CASE/newer" '{workflow_runs: ($newer + [{id: 1000, head_repository: {id: 5}},
-      {id: 999, head_repository: {id: 5}}])}' | answer ;;
+    jq -n --slurpfile newer "$CASE/newer" --arg event "$event" --arg only "$only" '{workflow_runs: ($newer +
+      [{id: 1000, event: $event, head_repository: {id: 5}}, {id: 999, event: $event, head_repository: {id: 5}}]
+      | map(select($only == "" or .event == $only)))}' | answer ;;
   "POST $run/rerun-failed-jobs")
     echo "$((attempt + 1))" > "$CASE/attempt"; echo 2 > "$CASE/lag"
     [ ! -e "$CASE/lose-answer" ] || { rm "$CASE/lose-answer"; broken; } ;;
@@ -90,11 +91,13 @@ new_case() {
   export CASE GITHUB_REPOSITORY=owner/app RUN_ID=1000 RUN_ATTEMPT=1
   CASE="$(mktemp -d "$ALL/case.XXXXXX")"
   printf '%s\n' "$@" > "$CASE/attempts"
-  echo 1 > "$CASE/attempt"; echo 0 > "$CASE/lag"
+  echo 1 > "$CASE/attempt"; echo 0 > "$CASE/lag"; echo pull_request > "$CASE/event"
   touch "$CASE/newer" "$CASE/gh.log" "$CASE/sleep.log"
 }
-# newer_run_in <id of a repository>: starts during the first pause.
-newer_run_in() { echo "echo '{\"id\": 1001, \"head_repository\": {\"id\": $1}}' > '$CASE/newer'" > "$CASE/meanwhile"; }
+# newer_run <id of a repository> <event>: starts during the first pause.
+newer_run() {
+  echo "echo '{\"id\": 1001, \"event\": \"$2\", \"head_repository\": {\"id\": $1}}' > '$CASE/newer'" > "$CASE/meanwhile"
+}
 
 fail() { echo "    $1"; sed 's/^/    | /' "$CASE/output" | tail -5; exit 1; }
 # ends <status>
@@ -128,17 +131,25 @@ case_gives_up() {
   ends 1; new_attempts 5; pauses 300 600 1200 2400 4800
 }
 case_newer_run() {
-  new_case no-runner; newer_run_in 5; ends 0; new_attempts 0
-  grep -qF -- "-X GET -f branch=feat/a&b=c -f event=pull_request" "$CASE/gh.log" || fail "doesn't ask for this branch"
+  new_case no-runner; newer_run 5 pull_request; ends 0; new_attempts 0
+  grep -qF -- "-X GET -f branch=feat/a&b=c " "$CASE/gh.log" || fail "doesn't ask for this branch"
+}
+# Update tools runs each month, and a person doesn't wait for it: that run does the same, and opens the pull requests.
+case_newer_run_by_hand() {
+  new_case no-runner success; echo schedule > "$CASE/event"; newer_run 5 workflow_dispatch; ends 0; new_attempts 0
+}
+# For a pull request CI tests what the merge would give, and by hand only the branch.
+case_newer_run_by_hand_for_a_pull_request() {
+  new_case no-runner success; newer_run 5 workflow_dispatch; ends 0; new_attempts 1
 }
 # The push comes while GitHub refuses the new attempt, and not in the pause before.
 case_newer_run_after_a_refusal() {
   new_case no-runner; echo every-first-time > "$CASE/trouble"
-  cat > "$CASE/after-refusal" <<< '{"id": 1001, "head_repository": {"id": 5}}'
+  cat > "$CASE/after-refusal" <<< '{"id": 1001, "event": "pull_request", "head_repository": {"id": 5}}'
   ends 0; new_attempts 1
   [ "$(cat "$CASE/attempt")" = 1 ] || fail "started another attempt"
 }
-case_newer_run_of_a_fork() { new_case no-runner success; newer_run_in 6; ends 0; new_attempts 1; }
+case_newer_run_of_a_fork() { new_case no-runner success; newer_run 6 pull_request; ends 0; new_attempts 1; }
 case_person_was_first() {
   new_case no-runner success
   echo "echo 2 > '$CASE/attempt'" > "$CASE/meanwhile"
@@ -177,8 +188,10 @@ case_which_attempts() {
 case_names() {
   new_case; touch "$CASE/output"
   names="$(sed -n 's/^    workflows: \[\(.*\)\].*/\1/p' "$WORKFLOWS/rerun.yml")"
-  [ "$names" = "CI, Release" ] || fail "rerun.yml follows: $names"
-  for name in ${names//,/}; do grep -qx "name: $name" "$WORKFLOWS"/*.yml || fail "no workflow is named $name"; done
+  [ "$names" = "CI, Release, Update tools" ] || fail "rerun.yml follows: $names"
+  while read -r name; do
+    grep -qx "name: $name" "$WORKFLOWS"/*.yml || fail "no workflow is named $name"
+  done < <(tr , '\n' <<< "$names")
 }
 
 cases="${1:-$(declare -F | sed -n 's/^declare -f case_//p')}"
